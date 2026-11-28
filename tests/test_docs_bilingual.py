@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 # Kept on the owner's machine and never published (see .gitignore).
-PRIVATE = {"CLAUDE.md", "HANDOVER_CODEX.md", "SUPPORT_QUESTIONS.md"}
+PRIVATE = {"CLAUDE.md", "PROJECT_STATUS.md", "HANDOVER_CODEX.md", "SUPPORT_QUESTIONS.md"}
 ENGLISH = sorted(path for folder in (ROOT, ROOT / "docs", ROOT / "hf_space") for path in folder.glob("*.md")
                  if not path.name.endswith(".zh-CN.md") and path.name not in PRIVATE)
 LINK = re.compile(r"\]\((?!https?:|#|mailto:)([^)#\s]+)(#[^)]*)?\)")

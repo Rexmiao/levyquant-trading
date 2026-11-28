@@ -51,6 +51,7 @@ private/
 # Notes for assistants and private drafts: kept on the owner's machine
 .claude/
 CLAUDE.md
+PROJECT_STATUS.md
 docs/HANDOVER_CODEX.md
 docs/SUPPORT_QUESTIONS.md
 
