@@ -1,0 +1,4 @@
+# Files are checked out byte for byte as they were committed: no line-ending conversion.
+# The demo page records hashes of the order modules it copies, and a test compares them;
+# a checkout that rewrites line endings (the default on Windows) changes those hashes.
+* -text
