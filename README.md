@@ -121,6 +121,12 @@ This places **one real order on your paper account**: buy 1 share at 1.00 USD, w
 & $py -m trading_system --paper-cli $cli paper-accept
 ```
 
+Option orders have their own acceptance, run after the one above and only during the regular session. It places **one real order on your paper account**: buy 1 call contract on SPY at 0.05 USD, in a contract whose bid is at least 1.00 USD, so it cannot fill; then reads it back and cancels it. If it filled anyway, the cost would be 5 USD of paper money and one contract to close by hand in the app. Nothing is sent when the market is closed, the quote is older than 5 seconds or the bid is below 1.00 USD. A pass writes a second local record. No command places option orders yet, so for now the record only prepares the next step.
+
+```powershell
+& $py -m trading_system --paper-cli $cli paper-accept-option
+```
+
 ## Use it
 
 ### 1. Write your limits
@@ -213,7 +219,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1054 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1065 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

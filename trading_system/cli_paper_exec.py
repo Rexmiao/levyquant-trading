@@ -21,7 +21,7 @@ Safety properties:
   the one bound paper account with every variable pattern-checked. The option
   shapes follow the design; no option order has been sent to the real service,
   and the adapter refuses option orders unless this account's option
-  acceptance record exists, which nothing in this version writes. The CLI's
+  acceptance record exists. Only ``paper-accept-option`` writes it. The CLI's
   default order type is MARKET, so ``--type limit --price`` is always explicit.
   No argument can begin with a hyphen.
 - One process per call, no shell, no retry. Once a write process has been
@@ -103,9 +103,8 @@ MAX_CANCEL_ATTEMPTS = 5
 # NOT covered: fills and the average fill price, sell orders, an order that
 # outlives its day, and behaviour during a trading session.
 ACCEPTANCE_FILE = "paper-acceptance.json"
-# A second record, for option orders. Nothing in this version writes it: the
-# supervised option acceptance command does not exist yet, so option orders
-# cannot reach the broker through the command-line factory.
+# A second record, for option orders, written only by the supervised option
+# acceptance (``paper-accept-option``, run by the account holder).
 OPTION_ACCEPTANCE_FILE = "paper-acceptance-option.json"
 _SYNCED_FOLDERS = ("dropbox", "onedrive", "google drive", "icloud", "box sync")
 
@@ -153,18 +152,18 @@ def acceptance_recorded(account_id=None, *, file=ACCEPTANCE_FILE):
     return account_id is None or saved["account_fingerprint"] == _account_fingerprint(account_id)
 
 
-def _record_acceptance(account_id, *, at, symbol, checks):
+def _record_acceptance(account_id, *, at, symbol, checks, file=ACCEPTANCE_FILE,
+                       covers="one limit buy placed, read back and cancelled; not fills, sells or a live session"):
     folder = acceptance_dir()
     if folder is None:
         raise OSError("no local folder for the acceptance record")
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     body = {"schema": 1, "status": "ACCEPTED", "backend": "CLI_sim_trade", "account_fingerprint": _account_fingerprint(account_id),
-            "accepted_at": at.isoformat(), "symbol": symbol, "checks_passed": checks,
-            "covers": "one limit buy placed, read back and cancelled; not fills, sells or a live session"}
-    temporary = folder / (ACCEPTANCE_FILE + ".tmp")
+            "accepted_at": at.isoformat(), "symbol": symbol, "checks_passed": checks, "covers": covers}
+    temporary = folder / (file + ".tmp")
     temporary.write_text(json.dumps(body, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, folder / ACCEPTANCE_FILE)
+    os.replace(temporary, folder / file)
 
 
 # The supervised acceptance order is a 1.00 USD limit buy. It is only placed in

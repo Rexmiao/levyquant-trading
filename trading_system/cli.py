@@ -38,6 +38,10 @@ def parser():
                                                       "that cannot fill, reads it back and cancels it. Run it yourself, never automatically")
     accept.add_argument("--symbol", default="SPY", choices=["SPY", "QQQ"],
                         help="Only symbols far above 1 USD, so the 1.00 limit buy can never fill")
+    accept_option = commands.add_parser("paper-accept-option", help="Supervised check on the real paper account, regular session only: places ONE "
+                                        "buy of 1 option contract at 0.05 USD that cannot fill, reads it back and cancels it. "
+                                        "Run it yourself, never automatically")
+    accept_option.add_argument("--underlying", default="SPY", choices=["SPY", "QQQ"])
     ticket = commands.add_parser("ticket", help="Record one order of your own (limit, stop, stop-limit, trailing stop). "
                                                 "Nothing is sent or armed until you confirm it with ticket-confirm")
     ticket.add_argument("--symbol", dest="ticket_symbol", required=True)
@@ -125,6 +129,17 @@ def main(argv=None):
                      "reason": "Pass --paper-cli or set TRADING_PAPER_CLI to the official moomoo CLI path."}
         else:
             value = supervised_acceptance(executable, symbol=args.symbol)
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] == "ACCEPTED" else 1
+    if args.command == "paper-accept-option":
+        from trading_system.cli_paper_read import configured_executable
+        from trading_system.option_acceptance import supervised_option_acceptance
+        executable = configured_executable(args.paper_cli)
+        if not executable:
+            value = {"status": "NOT_CONFIGURED", "orders_placed": 0,
+                     "reason": "Pass --paper-cli or set TRADING_PAPER_CLI to the official moomoo CLI path."}
+        else:
+            value = supervised_option_acceptance(executable, underlying=args.underlying)
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] == "ACCEPTED" else 1
     if args.command == "option-check":
