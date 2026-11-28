@@ -1,4 +1,4 @@
-# LevyQuant Trading System
+# Lévy Quant Trading System
 
 [English](README.md) · **简体中文**
 
