@@ -113,6 +113,26 @@ $cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
 
 第一条命令给出隐含波动率高于之后 21 个交易日实际波动率的频率和幅度。第二条在相同日期上把一份预测与隐含波动率作比较。两者都是用相互重叠的窗口对过去的描述，不含成本，都不是交易规则。预测只有在每个数值都只用了当天及之前的数据时才算数。
 
+### 美股休市时仍在交易的市场读数（只读）
+
+读取四家公开服务，不需要账号和密钥：Hyperliquid 上的股票与指数永续合约（价格、资金费率、未平仓量）、币安只读行情地址上的股票代币、Polymarket 和 Kalshi 上的事件市场。不安装任何东西，也无法在那里下单。
+
+```powershell
+# 读一个数：纳指 100 永续、一个股票代币
+& $py -m trading_system ext-quote --source hyperliquid --id xyz:XYZ100
+& $py -m trading_system ext-quote --source binance --id NVDABUSDT
+
+# 查找品种：一个词；Kalshi 用系列代号或其中一个事件
+& $py -m trading_system ext-find --source polymarket --query fed
+& $py -m trading_system ext-find --source kalshi --query KXFED-26DEC
+
+# 保存 K 线；每五分钟记录一次关注列表，直到手动停止
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-history --source hyperliquid --id xyz:NVDA --interval 1h
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-snapshot --every 300
+```
+
+记录哪些品种写在运行目录下的 `external\watchlist.json` 里，由你自己编辑。这些是其他市场的读数，不是股票本身的价格：周末时永续合约或代币的价格可能偏离它所指的股票。它们目前不进入任何信号或订单。
+
 ### 亲自验收执行路径
 
 这一步会在你的模拟账户上**下一张真实的订单**：买入 1 股、限价 1.00 美元，这个价格不可能成交；随后读回并撤销。请亲手运行一次。在它于你的电脑上、对你的模拟账户通过之前，下单入口保持关闭：所有检查通过且测试订单确认撤销后，它会写下一份小的本机记录，此后 `--backend CLI_sim_trade` 才会创建适配器。没有任何参数或设置能打开它。这份记录放在你本机的用户目录里，在仓库之外。里面存的是账户号的哈希值，不是账户号本身，但仍请把它当作私密文件，不要分享。
@@ -227,7 +247,7 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 | | 内容 |
 | --- | --- |
 | **在真实模拟账户上验收过** | 账户的只读对账。一张 1 股限价买单被受理、读回并撤销。读取了过去一个交易日的真实五分钟 K 线。 |
-| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1144 项测试。 |
+| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1205 项测试。 |
 | **哪里都还没有验证** | 交易时段内的行为：正在形成的 K 线如何标注、报价是否新到足以据此行动、任何方式下完整运行一天。 |
 
 离线测试通过，不代表真实服务的行为相同。在你自己的模拟账户上验收之前，请把每一项"只做过离线测试"都当作未经证实。

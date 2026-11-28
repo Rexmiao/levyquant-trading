@@ -77,6 +77,22 @@ def parser():
     compare.add_argument("--underlying", required=True)
     compare.add_argument("--forecast", required=True, help="Path of the forecast CSV")
     compare.add_argument("--window", type=int, default=21)
+    sources = ["hyperliquid", "binance", "polymarket", "kalshi"]
+    ext = commands.add_parser("ext-quote", help="Read-only: one current reading from another market (a stock or index perpetual on "
+                                                "Hyperliquid, a stock token on Binance, an event market on Polymarket or Kalshi). No account, no order")
+    ext.add_argument("--source", required=True, choices=sources)
+    ext.add_argument("--id", dest="external_id", required=True, help="For example xyz:XYZ100, NVDABUSDT, a Polymarket slug, a Kalshi ticker")
+    ext = commands.add_parser("ext-find", help="Read-only: look for instruments by a word, the most traded first")
+    ext.add_argument("--source", required=True, choices=sources)
+    ext.add_argument("--query", required=True, help="A word such as NVDA or fed; for Kalshi a series such as KXFED")
+    ext = commands.add_parser("ext-history", help="Read-only: download candles of one instrument and save them under the runtime folder")
+    ext.add_argument("--source", required=True, choices=["hyperliquid", "binance"])
+    ext.add_argument("--id", dest="external_id", required=True)
+    ext.add_argument("--interval", default="1h", choices=["5m", "15m", "1h", "4h", "1d"])
+    ext.add_argument("--days", type=int, default=400)
+    ext = commands.add_parser("ext-snapshot", help="Read-only: read every item of <runtime>/external/watchlist.json once and append "
+                                                   "the readings to today's file; with --every, keep doing so until stopped")
+    ext.add_argument("--every", type=int, help="Seconds between snapshots (at least 30)")
     panel = commands.add_parser("ui", help="Local control panel in the browser, on 127.0.0.1 only. Same journal-only actions as "
                                            "the ticket commands; it never contacts a broker and never changes the mode")
     panel.add_argument("--port", type=int, default=8766)
@@ -156,6 +172,28 @@ def main(argv=None):
             value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] in ("OPTION_DATA_READ", "CHAIN_READ_NO_CONTRACTS") else 1
+    if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot"):
+        from trading_system import external_store
+        try:
+            if args.command == "ext-quote":
+                value = external_store.quote(source=args.source, identifier=args.external_id)
+            elif args.command == "ext-find":
+                value = external_store.find(source=args.source, query=args.query)
+            else:
+                from trading_system.runtime import resolve_runtime_dir
+                folder = resolve_runtime_dir(args.runtime_dir)
+                if args.command == "ext-history":
+                    value = external_store.download_history(folder, source=args.source, identifier=args.external_id,
+                                                            interval=args.interval, days=args.days)
+                elif args.every is not None:
+                    value = external_store.collect(folder, every=args.every)
+                else:
+                    value = external_store.snapshot(folder)
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "code": getattr(error, "code", None),
+                     "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"].startswith("EXTERNAL_") and value["status"] != "EXTERNAL_SNAPSHOT_FAILED" else 1
     if args.command in ("vol-history", "vol-compare"):
         from trading_system.runtime import resolve_runtime_dir
         from trading_system.volatility_data import vol_compare, vol_history

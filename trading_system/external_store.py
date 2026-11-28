@@ -1,0 +1,267 @@
+"""Local store and commands for the read-only external market readings.
+
+Everything is kept under ``<runtime>/external/`` on this computer:
+- ``watchlist.json``: what a snapshot reads. Written with a starting list on
+  first use and then the user's to edit.
+- ``snapshots/<UTC date>.jsonl``: one line per reading, appended. A reading that
+  failed is recorded as a failure with its code; it is never filled in.
+- ``history/<source>/<id>_<interval>.csv`` with a ``.json`` manifest: candles.
+
+Nothing here is a trading rule and nothing here can place an order. These files
+are raw data from other services and are not published.
+"""
+from __future__ import annotations
+
+import csv
+from datetime import datetime, timedelta, timezone
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from .external_markets import (BINANCE, BINANCE_REFERENCE, BINANCE_STOCK_TOKENS, HYPERLIQUID, INTERVALS, KALSHI, POLYMARKET, SOURCES,
+                               ExternalDataError, ExternalMarkets)
+
+DEFAULT_WATCHLIST = {HYPERLIQUID: ["xyz:XYZ100", "xyz:SP500", "xyz:NVDA"],
+                     BINANCE: ["NVDABUSDT", "SPYBUSDT", "QQQBUSDT", "BTCUSDT"], POLYMARKET: [], KALSHI: []}
+MAX_WATCHLIST = 60
+MIN_SECONDS_BETWEEN_SNAPSHOTS = 30
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}\Z")
+_STEP = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+_COLUMNS = ("start", "open", "high", "low", "close", "volume", "trades")
+
+
+def _folder(runtime_dir):
+    return Path(runtime_dir) / "external"
+
+
+def _plain(value):
+    """A reading as JSON-ready data: datetimes become ISO text."""
+    if isinstance(value, datetime):
+        return value.isoformat().replace("+00:00", "Z")
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
+
+
+def load_watchlist(runtime_dir):
+    """The user's list of what to read. Created with a starting list when missing; refused when malformed."""
+    path = _folder(runtime_dir) / "watchlist.json"
+    if not path.exists():
+        _atomic(path, json.dumps(DEFAULT_WATCHLIST, indent=2).encode("utf-8"))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ExternalDataError("INVALID_WATCHLIST") from None
+    if not isinstance(value, dict) or not set(value) <= set(SOURCES):
+        raise ExternalDataError("INVALID_WATCHLIST")
+    items = []
+    for source in SOURCES:
+        names = value.get(source, [])
+        if not isinstance(names, list) or any(not isinstance(name, str) for name in names) or len(set(names)) != len(names):
+            raise ExternalDataError("INVALID_WATCHLIST")
+        items += [(source, name) for name in names]
+    if len(items) > MAX_WATCHLIST:
+        raise ExternalDataError("WATCHLIST_TOO_LONG")
+    return items
+
+
+def snapshot(runtime_dir, *, markets=None):
+    """Read every item of the watchlist once and append the readings to today's file."""
+    markets = markets or ExternalMarkets()
+    items = load_watchlist(runtime_dir)
+    started = markets.clock().astimezone(timezone.utc)
+    lines, failed, venues = [], [], {}
+    for source, name in items:
+        try:
+            if source == HYPERLIQUID and ":" in name:
+                # One request answers for every contract of a venue.
+                venue = name.split(":")[0]
+                if venue not in venues:
+                    venues[venue] = {row["id"]: row for row in markets.hyperliquid_markets(venue)}
+                reading = venues[venue].get(name)
+                if reading is None:
+                    raise ExternalDataError("EXTERNAL_MARKET_NOT_FOUND")
+            else:
+                reading = markets.reading(source, name)
+            lines.append(_plain(reading))
+        except ExternalDataError as error:
+            if source == HYPERLIQUID and ":" in name:
+                venues.setdefault(name.split(":")[0], {})          # do not ask the same venue again in this pass
+            failed.append({"source": source, "id": name, "code": error.code})
+            lines.append({"source": source, "id": name, "observed_at": _plain(started), "failed": error.code})
+    path = _folder(runtime_dir) / "snapshots" / (started.strftime("%Y-%m-%d") + ".jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        for line in lines:
+            handle.write(json.dumps(line, sort_keys=True, allow_nan=False) + "\n")
+    good = [line for line in lines if "failed" not in line]
+    return {"status": "EXTERNAL_SNAPSHOT_SAVED" if good or not items else "EXTERNAL_SNAPSHOT_FAILED", "observed_at": _plain(started),
+            "read": len(good), "failed": failed, "requests": markets.requests, "saved_to": str(path),
+            "readings": [{key: line.get(key) for key in ("source", "id", "price", "bid", "ask", "funding_rate", "open_interest",
+                                                         "volume_24h_usd", "question") if line.get(key) is not None} for line in good],
+            "orders_submitted": False, "account_queries": False,
+            "note": "Readings of other markets, not prices of the stocks themselves. Not a trading rule."}
+
+
+def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None):
+    """Take a snapshot every ``every`` seconds until interrupted (or for ``rounds`` rounds)."""
+    if type(every) is not int or not MIN_SECONDS_BETWEEN_SNAPSHOTS <= every <= 86400:
+        raise ExternalDataError("INVALID_COLLECT_INTERVAL")
+    markets, sleeper, done, last = markets or ExternalMarkets(), sleeper or time.sleep, 0, None
+    try:
+        while rounds is None or done < rounds:
+            last = snapshot(runtime_dir, markets=markets)
+            done += 1
+            print(json.dumps({"round": done, "observed_at": last["observed_at"], "read": last["read"], "failed": len(last["failed"])}), flush=True)
+            if rounds is None or done < rounds:
+                sleeper(every)
+    except KeyboardInterrupt:
+        pass
+    return {"status": "EXTERNAL_COLLECT_STOPPED", "rounds": done, "last": last, "orders_submitted": False}
+
+
+def _csv(candles):
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(_COLUMNS)
+    for row in candles:
+        writer.writerow([row["start"].isoformat().replace("+00:00", "Z"), repr(row["open"]), repr(row["high"]), repr(row["low"]),
+                         repr(row["close"]), repr(row["volume"]), "" if row["trades"] is None else row["trades"]])
+    return buffer.getvalue().encode("utf-8")
+
+
+def load_history(runtime_dir, source, identifier, interval):
+    """Saved candles, oldest first. Raises when nothing was saved or the file is not as written."""
+    name = identifier.replace(":", "_")
+    if source not in (BINANCE, HYPERLIQUID) or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS:
+        raise ExternalDataError("INVALID_EXTERNAL_ID")
+    path = _folder(runtime_dir) / "history" / source / f"{name}_{interval}.csv"
+    try:
+        rows = list(csv.DictReader(io.StringIO(path.read_bytes().decode("utf-8"), newline="")))
+    except FileNotFoundError:
+        raise ExternalDataError("NO_SAVED_HISTORY") from None
+    except (OSError, UnicodeDecodeError):
+        raise ExternalDataError("INVALID_HISTORY_FILE") from None
+    try:
+        candles = [{"start": datetime.fromisoformat(row["start"].replace("Z", "+00:00")), **{key: float(row[key]) for key in _COLUMNS[1:6]},
+                    "trades": int(row["trades"]) if row["trades"] else None} for row in rows]
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise ExternalDataError("INVALID_HISTORY_FILE") from None
+    if any(later["start"] <= earlier["start"] for earlier, later in zip(candles, candles[1:])):
+        raise ExternalDataError("INVALID_HISTORY_FILE")
+    return candles
+
+
+def download_history(runtime_dir, *, source, identifier, interval="1h", days=400, markets=None, max_requests=60):
+    """Download candles of one instrument and save them. Pages are joined by time; a disagreement fails the download."""
+    markets = markets or ExternalMarkets()
+    summary = {"status": "FAILED", "source": source, "id": identifier, "interval": interval, "orders_submitted": False,
+               "account_queries": False}
+    try:
+        name = identifier.replace(":", "_") if isinstance(identifier, str) else ""
+        if (source not in (BINANCE, HYPERLIQUID) or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS
+                or type(days) is not int or not 1 <= days <= 3000):
+            raise ExternalDataError("INVALID_EXTERNAL_ID")
+        now = markets.clock().astimezone(timezone.utc)
+        cursor, step, found, used = now - timedelta(days=days), timedelta(seconds=_STEP[interval]), {}, 0
+        while cursor < now and used < max_requests:
+            used += 1
+            if source == BINANCE:
+                page = markets.binance_candles(identifier, interval, start=cursor, limit=1000)
+            else:
+                page = markets.hyperliquid_candles(identifier, interval, cursor, min(now, cursor + step * 4000))
+            for row in page:
+                old = found.get(row["start"])
+                # The newest candle is still forming, so only a finished candle must agree with what was read before.
+                if old is not None and old != row and row["start"] + step <= now:
+                    raise ExternalDataError("PAGES_DISAGREE_ABOUT_A_CANDLE")
+                found[row["start"]] = row
+            if page and page[-1]["start"] + step > cursor:
+                cursor = page[-1]["start"] + step
+            elif source == HYPERLIQUID:
+                cursor += step * 4000                        # an empty window: the contract did not exist yet
+            else:
+                break                                        # Binance answers from the first candle on, so empty means none
+        # A candle that has not finished is not history yet.
+        candles = [found[key] for key in sorted(found) if key + step <= now]
+        if not candles:
+            raise ExternalDataError("NO_HISTORY_RETURNED")
+        data = _csv(candles)
+        path = _folder(runtime_dir) / "history" / source / f"{name}_{interval}.csv"
+        _atomic(path, data)
+        manifest = {"source": source, "id": identifier, "interval": interval, "rows": len(candles), "fetched_at": _plain(now),
+                    "first": _plain(candles[0]["start"]), "last": _plain(candles[-1]["start"]), "sha256": hashlib.sha256(data).hexdigest(),
+                    "complete": cursor >= now, "times": "UTC, start of each candle",
+                    "what_this_is": "candles of another market that tracks a US stock or index; not prices of the stock itself"}
+        _atomic(path.with_suffix(".json"), json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
+        gaps = sum(1 for earlier, later in zip(candles, candles[1:]) if later["start"] - earlier["start"] > step)
+        summary.update(status="EXTERNAL_HISTORY_SAVED", rows=len(candles), first=manifest["first"], last=manifest["last"],
+                       gaps=gaps, complete=manifest["complete"], requests=used, saved_to=str(path), sha256=manifest["sha256"],
+                       latest_close=candles[-1]["close"])
+    except ExternalDataError as error:
+        summary["code"] = error.code
+    return summary
+
+
+def quote(*, source, identifier, markets=None):
+    """One reading, printed. Nothing is saved."""
+    markets = markets or ExternalMarkets()
+    try:
+        return {"status": "EXTERNAL_READING", **_plain(markets.reading(source, identifier)), "orders_submitted": False,
+                "account_queries": False}
+    except ExternalDataError as error:
+        return {"status": "FAILED", "source": source, "id": identifier, "code": error.code, "orders_submitted": False}
+
+
+def find(*, source, query, markets=None, limit=25):
+    """Look for instruments by a word in their name or question, the most traded first. Reads only."""
+    markets = markets or ExternalMarkets()
+    try:
+        if not isinstance(query, str) or not re.fullmatch(r"[A-Za-z0-9 %.$-]{1,40}", query):
+            raise ExternalDataError("INVALID_EXTERNAL_QUERY")
+        word = query.casefold()
+        if source == HYPERLIQUID:
+            rows = [row for venue in markets.hyperliquid_venues() for row in _quietly(markets.hyperliquid_markets, venue)
+                    if word in row["id"].casefold()]
+        elif source == POLYMARKET:
+            rows = [row for offset in (0, 100, 200) for row in markets.polymarket_most_traded(limit=100, offset=offset)
+                    if word in row["question"].casefold()]
+        elif source == KALSHI:
+            rows = markets.kalshi_series(query.upper().replace(" ", ""))
+            # Listed in the order of their tickers: the markets of one event belong side by side.
+            return {"status": "EXTERNAL_FOUND", "source": source, "query": query, "found": len(rows), "requests": markets.requests,
+                    "results": [{key: value for key, value in _plain(row).items()
+                                 if key in ("id", "question", "price", "bid", "ask", "volume_24h_contracts", "open_interest", "closes_at")
+                                 and value is not None} for row in rows[:400]], "orders_submitted": False}
+        elif source == BINANCE:
+            rows = [{"source": BINANCE, "id": name} for name in BINANCE_STOCK_TOKENS + BINANCE_REFERENCE if word in name.casefold()]
+        else:
+            raise ExternalDataError("INVALID_EXTERNAL_SOURCE")
+        rows.sort(key=lambda row: -(row.get("volume_24h_usd") or row.get("volume_24h_contracts") or 0))
+        return {"status": "EXTERNAL_FOUND", "source": source, "query": query, "found": len(rows), "requests": markets.requests,
+                "results": [{key: value for key, value in _plain(row).items()
+                             if key in ("id", "question", "price", "bid", "ask", "volume_24h_usd", "volume_24h_contracts",
+                                        "open_interest", "funding_rate", "closes_at") and value is not None} for row in rows[:limit]],
+                "orders_submitted": False}
+    except ExternalDataError as error:
+        return {"status": "FAILED", "source": source, "query": query, "code": error.code, "orders_submitted": False}
+
+
+def _quietly(function, *args):
+    try:
+        return function(*args)
+    except ExternalDataError:
+        return []

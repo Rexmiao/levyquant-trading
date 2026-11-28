@@ -113,6 +113,26 @@ The answer says whether the quote could be acted on (inside the regular session,
 
 The first command reports how often and by how much implied volatility was above the volatility realised over the following 21 trading days. The second compares a forecast with implied volatility on the same dates. Both describe the past from overlapping windows, without costs; neither is a trading rule. A forecast only counts if each value was made with data up to its own date.
 
+### Readings from markets that are open when the stock market is closed (read-only)
+
+Four public services are read without an account or a key: stock and index perpetual contracts on Hyperliquid (price, funding rate, open interest), stock tokens on Binance's market-data host, and event markets on Polymarket and Kalshi. Nothing is installed and nothing can be ordered there.
+
+```powershell
+# One reading: the Nasdaq-100 perpetual, a stock token, an event market
+& $py -m trading_system ext-quote --source hyperliquid --id xyz:XYZ100
+& $py -m trading_system ext-quote --source binance --id NVDABUSDT
+
+# Look for instruments: a word, or for Kalshi a series or one event of it
+& $py -m trading_system ext-find --source polymarket --query fed
+& $py -m trading_system ext-find --source kalshi --query KXFED-26DEC
+
+# Save candles, and record the watchlist every five minutes until stopped
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-history --source hyperliquid --id xyz:NVDA --interval 1h
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-snapshot --every 300
+```
+
+What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
+
 ### Accept the execution path yourself
 
 This places **one real order on your paper account**: buy 1 share at 1.00 USD, which cannot fill, then reads it back and cancels it. Run it once, by hand. The order path stays closed until it has passed on your computer for your paper account: when every check passes and the test order is confirmed cancelled, it writes a small local record and only then will `--backend CLI_sim_trade` create an adapter. No flag or setting opens it. The record is kept in your local user folder, outside the repository. It stores a hash of the account number, not the number itself, but treat the file as private and do not share it.
@@ -227,7 +247,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1144 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1205 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.
