@@ -13,6 +13,15 @@ This document describes how US equity and ETF options would be added to the Lév
 
 Background on the broker interface is in [MOOMOO_REST_API.md](MOOMOO_REST_API.md) and [AUTH_RESEARCH.md](AUTH_RESEARCH.md).
 
+### Facts measured after this design was written (2026-11-28)
+
+These items were "not measured" when the design was finished and have since been read, read-only (official CLI, nothing placed):
+
+- **Position and order lists do not separate markets**: querying the paper account by the stock market and by the option market returns the same rows. An option position row has the same fields as a stock row, a positive quantity, and a code without the `US.` prefix. This answers M6: one read is enough, and the two can only be told apart by the shape of the code and by this system's own ledger. How a short position is shown is still not measured (M11).
+- **Daily volatility history is available**: `option-underlying-his-volatility` gives daily implied volatility, historical volatility and the underlying price, at most 260 trading days per call, and pages backwards by date; it has been paged back two years. This gives historical data for research that compares an own volatility forecast with the market's implied volatility.
+- **Implied-volatility skew and percentile are available**: `option-iv-smile` and `option-underlying-overview`. This answers part of M19; the greeks (delta and so on) are still not measured.
+- The implemented `option_strategies.py` delivers the pure-logic part of increment 8 early (structure checks, worst-loss arithmetic, leg ordering), with more structures than the original design named (straddles, butterflies, iron condors); the execution of multi-leg structures itself is still not done.
+
 ## 1 What was measured on the real service
 
 All of the facts below were read with the official CLI on 2026-11-28. Every read was read-only. Nothing was placed, changed or cancelled. The date was a Saturday, so the market was closed. The vendor behaviour was observed on CLI v0.6.0 and is not a promise.
