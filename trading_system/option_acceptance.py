@@ -8,7 +8,8 @@ paper money and one long call to close by hand.
 
 Only when every check passes and the order is confirmed cancelled does it write
 the local record that lets the command-line factory enable option orders for
-this paper account. It needs the stock acceptance record first.
+this paper account. It needs the stock acceptance record first. A run that
+placed an order and did not pass removes the record of an earlier pass.
 
 What a pass covers: an option limit buy is accepted on the US_OPTION market,
 listed once with its remark, one contract, and can be cancelled there. Not
@@ -89,18 +90,23 @@ def supervised_option_acceptance(executable, *, underlying="SPY", runner=None, c
             raise NotSentError("The contract's bid is below 1.00 USD, so a 0.05 buy is not safely unfillable; nothing was sent.")
         # This one supervised order is what the option record is earned with.
         adapter.option_enabled = True
+        adapter.register_option_contracts(chain["contracts"])
         now = clock()
-        client_id = "P" + now.strftime("%Y%m%d%H%M%S") + format(len(first["orders"]) % 1000, "03d")
+        client_id = "P" + now.strftime("%Y%m%d%H%M%S") + format(now.microsecond // 1000, "03d")
+        # The reader accepts a quote stamped up to a second ahead of this
+        # computer's clock; the adapter accepts none. Such a quote is as new as
+        # a quote can be, so it is passed on as of now.
+        quote_at = min(quote["event_time"], now)
+        # From here until the call has returned an order may exist, whatever interrupts it.
+        record["order_may_exist"] = True
         try:
             receipt = adapter.submit_option_limit(client_id=client_id, symbol=contract.symbol, side="BUY", effect="OPEN", quantity=1,
                                                   price=ACCEPTANCE_LIMIT, bid=quote["bid"], ask=quote["ask"],
-                                                  quote_at=quote["event_time"], as_of=now)
+                                                  quote_at=quote_at, as_of=now)
         except NotSentError:
+            record["order_may_exist"] = False
             raise
-        except BaseException:
-            record["order_may_exist"] = True
-            raise
-        record.update(orders_placed=1, order_may_exist=True)
+        record["orders_placed"] = 1
         order_id = receipt["order_id"]
         checks["order_id_returned_as_digits"] = isinstance(order_id, str) and order_id.isdigit()
         listed = adapter.reconcile()
@@ -154,6 +160,7 @@ def supervised_option_acceptance(executable, *, underlying="SPY", runner=None, c
                     adapter.reconcile()          # may bind an order whose answer was lost, by its remark
                     order_id = adapter.intents.get(client_id, {}).get("order_id")
                 if order_id is not None:
+                    record["orders_placed"] = 1          # it was created, though its answer never arrived
                     record["cancel_attempted"] = True
                     adapter.cancel(order_id)
                     sleeper(2)
@@ -176,8 +183,17 @@ def supervised_option_acceptance(executable, *, underlying="SPY", runner=None, c
             try:
                 execution._record_acceptance(
                     adapter.account_id, at=clock(), symbol=underlying, checks=len(checks), file=OPTION_ACCEPTANCE_FILE,
-                    covers="one option limit buy placed, read back and cancelled; not fills, sells, shorts or expiry")
+                    kind="OPTION", covers="one option limit buy placed, read back and cancelled; not fills, sells, shorts or expiry")
                 record["acceptance_recorded"] = True
             except Exception:
+                record["status"] = "RECORD_NOT_WRITTEN"
                 record["acceptance_record_error"] = "The acceptance passed but its local record could not be written; the gate stays closed."
+        elif record["orders_placed"] or record["order_may_exist"]:
+            # An order went out and the run did not pass. An earlier pass no
+            # longer describes how this account behaves: its record is removed.
+            try:
+                (Path(execution.acceptance_dir()) / OPTION_ACCEPTANCE_FILE).unlink()
+                record["earlier_record_removed"] = True
+            except (OSError, TypeError):
+                record["earlier_record_removed"] = False
     return record

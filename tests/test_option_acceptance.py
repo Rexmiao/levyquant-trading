@@ -132,10 +132,12 @@ def test_an_order_whose_answer_was_lost_is_looked_for_and_cancelled_once(exe, ac
     result, service = accept(exe, service)
     assert result["status"] == "FAILED" and not recorded(acceptance_folder)
     assert len([args for args in service.writes() if args[2] == "buy"]) == 1          # never sent twice
+    cancels = [args for args in service.writes() if args[2] == "cancel"]
     if failure == "lost":
         assert result["cleanup"] == "The test order was cancelled after the failure." and result["order_may_exist"] is False
+        assert len(cancels) == 1 and result["orders_placed"] == 1                      # found by its remark, cancelled once, counted
     else:
-        assert result["order_may_exist"] is True and "by hand" in result["warning"]
+        assert result["order_may_exist"] is True and "by hand" in result["warning"] and cancels == []
 
 
 def test_a_check_that_fails_writes_no_record(exe, acceptance_folder):
@@ -151,3 +153,77 @@ def test_the_command_refuses_to_start_without_the_official_cli(monkeypatch, caps
     assert cli.main(["paper-accept-option"]) == 1
     assert json.loads(capsys.readouterr().out) == {"status": "NOT_CONFIGURED", "orders_placed": 0,
         "reason": "Pass --paper-cli or set TRADING_PAPER_CLI to the official moomoo CLI path."}
+
+
+# ---- found by the independent review of 2026-11-28 --------------------------------------------------------
+
+def test_a_quote_stamped_just_ahead_of_this_computers_clock_is_still_accepted(exe, acceptance_folder):
+    service = Service()
+    service.quote_at = AT + timedelta(milliseconds=500)
+    result, service = accept(exe, service)
+    assert result["status"] == "ACCEPTED" and recorded(acceptance_folder)
+    service = Service()
+    service.quote_at = AT + timedelta(seconds=3)                                       # too far ahead: not usable at all
+    result, service = accept(exe, service)
+    assert result["orders_placed"] == 0 and service.writes() == []
+
+
+def test_one_wrong_check_with_the_order_properly_cancelled_writes_no_record(exe, acceptance_folder):
+    service = Service()
+    original = service._place
+
+    def place(args):
+        result = original(args)
+        service.orders[-1]["order_trade_time_type"] = 2                                # listed as an extended-hours order
+        return result
+    service._place = place
+    result, service = accept(exe, service)
+    assert result["status"] == "CHECKS_FAILED" and result["checks"]["session_missing_or_regular"] is False
+    assert result["checks"]["final_state_cancelled"] is True and not recorded(acceptance_folder)
+
+
+def test_a_failed_run_that_placed_an_order_removes_the_record_of_an_earlier_pass(exe, acceptance_folder):
+    assert accept(exe)[0]["status"] == "ACCEPTED" and recorded(acceptance_folder)
+    nothing, _ = accept(exe, now=datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc))   # market closed: nothing sent
+    assert nothing["orders_placed"] == 0 and recorded(acceptance_folder)               # says nothing new about the account
+    service = Service()
+    service.fill_on_place = True
+    result, service = accept(exe, service)
+    assert result["status"] != "ACCEPTED" and result["earlier_record_removed"] is True and not recorded(acceptance_folder)
+    assert build_cli_paper_adapter(exe, runner=Service(), clock=lambda: AT).option_enabled is False
+
+
+def test_a_pass_whose_record_cannot_be_written_is_not_reported_as_accepted(exe, acceptance_folder, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(cli_paper_exec, "_record_acceptance", fail)
+    result, service = accept(exe)
+    assert result["status"] == "RECORD_NOT_WRITTEN" and result["acceptance_recorded"] is False and not recorded(acceptance_folder)
+
+
+def test_a_contract_already_held_by_hand_or_too_little_cash_sends_nothing(exe, acceptance_folder):
+    service = Service()
+    service.hold(CALL, 1)
+    result, service = accept(exe, service)
+    assert result["orders_placed"] == 0 and service.writes() == [] and "nothing is traded in it" in result["reason"]
+    service = Service()
+    service.funds = {"balance": "5.50", "hold": "0", "total_asset": "5.50", "max_power_long": "900000"}
+    result, service = accept(exe, service)
+    assert result["orders_placed"] == 0 and service.writes() == [] and "USD cash" in result["reason"]
+
+
+def test_ctrl_c_while_waiting_for_the_cancel_still_reports_and_writes_no_record(exe, acceptance_folder):
+    service = Service()
+    service.async_cancel = True
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+    result = supervised_option_acceptance(exe, runner=service, clock=lambda: AT, sleeper=interrupt)
+    assert result["interrupted"] is True and result["order_may_exist"] is True and "by hand" in result["warning"]
+    assert not recorded(acceptance_folder) and len([args for args in service.writes() if args[2] == "buy"]) == 1
+
+
+def test_two_runs_in_the_same_second_use_different_remarks(exe, acceptance_folder):
+    first, one = accept(exe, now=AT)
+    second, two = accept(exe, now=AT + timedelta(milliseconds=250))
+    assert one.writes()[0][16] != two.writes()[0][16]

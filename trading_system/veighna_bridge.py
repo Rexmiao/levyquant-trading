@@ -753,7 +753,7 @@ class FutuPaperAdapter:
                     "symbol": previous["symbol"], "side": previous["side"], "quantity": delta_qty,
                     "price": str(delta_notional/delta_qty), "notional": str(delta_notional),
                     "cumulative_quantity": quantity, "source": "derived_from_order_cumulative",
-                    "execution_environment": "BROKER_PAPER", "broker_deal_id": None}
+                    "execution_environment": "BROKER_PAPER", "broker_deal_id": None, **self._execution_tags(previous)}
                 previous.update(cum_qty=quantity, cum_notional=str(notional))
                 self.executions.append(execution)
                 self.requires_reconciliation = True
@@ -771,6 +771,10 @@ class FutuPaperAdapter:
             self.intents[previous["client_id"]]["status"] = previous["status"]
             self._persist()
             return {"status": "updated", "execution": deepcopy(execution)}
+
+    def _execution_tags(self, order):
+        """Extra fields for an execution of ``order``, present from its first durable write. None for stocks."""
+        return {}
 
     def cancel(self, order_id):
         with self._lock:

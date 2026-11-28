@@ -7,12 +7,14 @@ import pytest
 from trading_system import cli_paper_exec
 from trading_system.cli_paper_exec import NotSentError, OfficialCliContext, _ExecReader, build_cli_paper_adapter
 from trading_system.cli_paper_read import CliReadError
+from trading_system.options import OptionContract
 from trading_system.veighna_bridge import BridgeError
 from tests.test_cli_paper_exec import ACCOUNT, AT, FakeBroker, build as build_stock, exe, submit as submit_stock  # noqa: F401
 
 CALL = "SPY261207C728000"                                   # expires 2026-12-07; AT is 2026-11-30
 CODE = "US." + CALL
 CLIENT = "O" + "b" * 40
+PUT = "SPY261207P700000"
 
 
 class OptionBroker(FakeBroker):
@@ -45,6 +47,7 @@ class OptionBroker(FakeBroker):
 def build(exe, broker=None, *, enabled=True, **kwargs):
     adapter, broker, saved = build_stock(exe, broker or OptionBroker(), **kwargs)
     adapter.option_enabled = enabled                          # in real use only the factory sets this, from the record
+    adapter.register_option_contracts([OptionContract.parse_symbol(CALL), OptionContract.parse_symbol(PUT)])   # as if read from the chain
     return adapter, broker, saved
 
 
@@ -86,8 +89,9 @@ def test_buy_to_open_sends_one_exact_command_after_the_intent_is_saved(exe):
     assert after.index("persist:SUBMITTING") < after.index("cli:sim order buy")
     assert after[after.index("cli:sim order buy") - 1] == "cli:auth status"
     assert order(adapter)["order_id"] == "7001" and len(broker.writes()) == 1          # same client id: the receipt, no second order
-    with pytest.raises(NotSentError, match="changed order economics"):
+    with pytest.raises(BridgeError, match="changed order economics") as caught:
         order(adapter, quantity=2)
+    assert not isinstance(caught.value, NotSentError)         # that order is at the broker: this is not "nothing was sent"
 
 
 def test_option_orders_are_refused_until_the_option_record_enables_them(exe):
@@ -100,12 +104,15 @@ def test_option_orders_are_refused_until_the_option_record_enables_them(exe):
 def test_the_factory_enables_options_only_with_both_records_for_this_account(exe, acceptance_folder):
     def record(account):
         (acceptance_folder / cli_paper_exec.OPTION_ACCEPTANCE_FILE).write_text(json.dumps({
-            "schema": 1, "status": "ACCEPTED", "backend": "CLI_sim_trade",
+            "schema": 1, "status": "ACCEPTED", "backend": "CLI_sim_trade", "kind": "OPTION",
             "account_fingerprint": cli_paper_exec._account_fingerprint(account)}), encoding="utf-8")
     make = lambda: build_cli_paper_adapter(exe, runner=OptionBroker(), clock=lambda: AT)
     assert make().status == "READY" and make().option_enabled is False                 # stock record only
     record("5550009")
     assert make().option_enabled is False                                              # somebody else's record
+    stock = (acceptance_folder / cli_paper_exec.ACCEPTANCE_FILE).read_text(encoding="utf-8")
+    (acceptance_folder / cli_paper_exec.OPTION_ACCEPTANCE_FILE).write_text(stock, encoding="utf-8")
+    assert make().option_enabled is False                                              # a copy of the stock record is not an option record
     record(ACCOUNT)
     assert make().option_enabled is True
     (acceptance_folder / cli_paper_exec.ACCEPTANCE_FILE).unlink()
@@ -117,8 +124,11 @@ def test_the_factory_enables_options_only_with_both_records_for_this_account(exe
     ({"side": "SELL", "effect": "OPEN"}, "not available yet"), ({"side": "BUY", "effect": "CLOSE"}, "not available yet"),
     ({"effect": "ROLL"}, "OPEN or CLOSE"), ({"side": "SHORT"}, "BUY or SELL"),
     ({"symbol": "SPY"}, "cannot be read"), ({"symbol": "SPX261207C7280000"}, "index option"), ({"symbol": "SPY261307C728000"}, "cannot be read"),
-    ({"quantity": 1000}, "outside what one order"), ({"quantity": 0}, "contracts"), ({"quantity": 1.5}, "contracts"),
-    ({"price": "2.37"}, "price grid"), ({"price": "3.05"}, "price grid"), ({"price": "2.505"}, "tick size"), ({"price": "0"}, "limit price"),
+    ({"quantity": 1000}, "contracts"), ({"quantity": 0}, "contracts"), ({"quantity": 1.5}, "contracts"),
+    ({"quantity": "2_0"}, "contracts"), ({"quantity": "1"}, "contracts"), ({"quantity": True}, "contracts"),
+    ({"price": 2.5}, "never a float"), ({"price": "0_2.50"}, "sent exactly"), ({"price": " 2.50"}, "sent exactly"), ({"price": "2.5e0"}, "sent exactly"),
+    ({"symbol": "SPY261207C729000"}, "not read from the option chain"), ({"symbol": "A261207C1"}, "not read from the option chain"),
+    ({"price": "2.37"}, "price grid"), ({"price": "3.05"}, "price grid"), ({"price": "2.505"}, "sent exactly"), ({"price": "0"}, "limit price"),
     ({"price": "2.65"}, "above the ask"), ({"price": "10.10", "ask": "10.20"}, "per-order budget"),
     ({"bid": "2.70"}, "crossed"), ({"bid": "0"}, "option bid"), ({"ask": None}, "option ask"),
     ({"quote_at": AT - timedelta(seconds=5)}, "stale"), ({"quote_at": AT + timedelta(seconds=1)}, "stale"), ({"quote_at": None}, "fresh"),
@@ -182,8 +192,7 @@ def test_a_contract_the_account_holds_by_hand_is_never_traded(exe, held):
     with pytest.raises(NotSentError, match="nothing is traded in it"):
         order(adapter)
     assert broker.writes() == []
-    other = "SPY261207P700000"                                                         # another contract is unaffected
-    assert order(adapter, symbol=other)["payload"]["symbol"] == other
+    assert order(adapter, symbol=PUT)["payload"]["symbol"] == PUT                      # another contract is unaffected
 
 
 def test_two_rows_for_one_contract_make_it_unreadable(exe):
@@ -191,6 +200,7 @@ def test_two_rows_for_one_contract_make_it_unreadable(exe):
     broker.positions += [{"symbol": CALL, "qty": "1", "qty_avbl": "1"}, {"symbol": "US." + CALL, "qty": "1", "qty_avbl": "1"}]
     assert adapter.reconcile()["option_positions_unreadable"] == 1
     refused(adapter, broker, "cannot read")
+    assert order(adapter, symbol=PUT)["payload"]["symbol"] == PUT
 
 
 def test_contracts_sold_by_hand_block_the_systems_own_sell(exe):
@@ -325,3 +335,122 @@ def test_the_context_refuses_a_market_that_does_not_match_the_instrument(exe):
     with pytest.raises(NotSentError):
         context.modify_order(trd_env="SIMULATE", acc_id=ACCOUNT, modify_order_op="CANCEL", qty=0, price=0, order_id="7001", market="HK")
     assert broker.writes() == []
+
+
+# ---- found by the independent review of 2026-11-28 --------------------------------------------------------
+
+@pytest.mark.parametrize("failing", ["funds", "positions"])
+def test_a_reconcile_that_fails_part_way_leaves_the_adapter_untrusted(exe, failing):
+    adapter, broker, _ = build(exe)
+    broker.hold(CALL, 5)                                                               # held by hand
+    seen = {"funds": 0, "positions": 0}
+    original = broker.__call__
+
+    class Flaky(type(broker)):
+        def __call__(self, argv, timeout):
+            args = tuple(argv[1:-2])
+            kind = "funds" if args[:3] == ("sim", "account", "funds") else "positions" if args[:2] == ("sim", "position") else None
+            if kind:
+                seen[kind] += 1
+                if kind == failing and seen[kind] == 2:                                # the second read of this reconcile
+                    import subprocess
+                    raise subprocess.TimeoutExpired("moomoo", 30)
+            return super().__call__(argv, timeout)
+    broker.__class__ = Flaky
+    with pytest.raises(BridgeError):
+        adapter.reconcile()
+    assert adapter.requires_reconciliation is True
+    refused(adapter, broker, "Reconcile the paper account")
+    adapter.reconcile()
+    refused(adapter, broker, "nothing is traded in it")                               # and after a good one, the hand-held contract is seen
+
+
+def test_a_stale_option_view_is_not_kept_when_a_later_reconcile_fails(exe):
+    adapter, broker, _ = bought(exe, 2)
+    broker.hold(CALL, 1)                                                               # the user sold one by hand
+    broker.fail_positions = True
+    original = type(broker).__call__
+    calls = {"positions": 0}
+
+    class Flaky(type(broker)):
+        def __call__(self, argv, timeout):
+            if tuple(argv[1:3]) == ("sim", "position"):
+                calls["positions"] += 1
+                if calls["positions"] == 2:
+                    import subprocess
+                    raise subprocess.TimeoutExpired("moomoo", 30)
+            return super().__call__(argv, timeout)
+    broker.__class__ = Flaky
+    with pytest.raises(BridgeError):
+        adapter.reconcile()
+    refused(adapter, broker, "Reconcile the paper account", client_id="S" + "c" * 40, side="SELL", effect="CLOSE", quantity=2, price="2.40")
+
+
+@pytest.mark.parametrize("symbol", ["SPY261207C0728000", "US.SPY261207C00728000", "SPY 261207C00728000", "spy261207c728000",
+                                    "SPY261207C728000 ", "SPY261207C728.0", "SPX261207C7280000", None, 7])
+def test_a_position_row_that_names_no_contract_and_no_stock_stops_every_option_order(exe, symbol):
+    adapter, broker, _ = build(exe)
+    broker.positions.append({"symbol": symbol, "market": 100, "qty": "-3", "qty_avbl": "0", "pstn_type": 1})
+    result = adapter.reconcile()
+    assert result["positions_unidentified"] == 1 and [row["code"] for row in result["positions"]] == ["US.TSLA"]
+    refused(adapter, broker, "cannot identify")
+    refused(adapter, broker, "cannot identify", symbol=PUT)
+    assert submit_stock(adapter)["order_id"] == "7001"                                 # stocks go on as before
+    broker.positions.pop()
+    adapter.reconcile()
+    adapter.reconcile()
+
+
+def test_a_short_or_fractional_stock_row_does_not_stop_option_orders(exe):
+    adapter, broker, _ = build(exe)
+    broker.positions += [{"symbol": "AMD", "market": 100, "qty": "-5", "qty_avbl": "-5"}, {"symbol": "MU", "market": 100, "qty": "1.5", "qty_avbl": "1.5"}]
+    assert adapter.reconcile()["positions_unidentified"] == 0
+    assert order(adapter)["order_id"] == "7001"
+
+
+def test_an_existing_client_id_is_never_answered_with_nothing_was_sent(exe):
+    adapter, broker, _ = build(exe)
+    adapter.reconcile()
+    broker.fail_write = "lost"                                                         # created at the broker, answer lost
+    with pytest.raises(BridgeError):
+        order(adapter)
+    broker.fail_write = None
+    assert adapter.intents[CLIENT]["status"] == "SUBMISSION_UNKNOWN"
+    assert order(adapter)["status"] == "SUBMISSION_UNKNOWN" and len(broker.writes()) == 1      # the saved receipt, no second order
+    for changes in ({"quantity": 2}, {"price": "2.55"}, {"price": 2.5}, {"symbol": "nonsense"}, {"side": "SELL", "effect": "CLOSE"}):
+        with pytest.raises(BridgeError) as caught:
+            order(adapter, **changes)
+        assert not isinstance(caught.value, NotSentError)
+    adapter.option_enabled = False                                                     # even with the gate closed again
+    assert order(adapter)["status"] == "SUBMISSION_UNKNOWN" and len(broker.writes()) == 1
+
+
+def test_only_contracts_from_a_chain_can_be_opened_but_an_owned_one_can_always_be_closed(exe):
+    adapter, broker, saved = bought(exe, 1)
+    restarted, _, _ = build_stock(exe, broker, state=saved[-1])                        # a new process: nothing registered yet
+    restarted.option_enabled = True
+    restarted.reconcile()
+    with pytest.raises(NotSentError, match="not read from the option chain"):
+        order(restarted, client_id="O" + "y" * 40)
+    sold = order(restarted, client_id="S" + "c" * 40, side="SELL", effect="CLOSE", price="2.40")
+    assert sold["payload"]["effect"] == "CLOSE" and broker.writes()[-1][2] == "sell"
+    with pytest.raises(BridgeError):
+        restarted.register_option_contracts(["SPY261207C728000"])
+    with pytest.raises(BridgeError):
+        restarted.register_option_contracts([OptionContract.parse_symbol("SPX261207C7280000")])
+
+
+def test_an_option_execution_carries_its_multiplier_in_the_first_state_ever_saved(exe):
+    adapter, broker, saved = build(exe)
+    adapter.reconcile()
+    intent = order(adapter)
+    broker.fill(intent["order_id"], 1, "2.50")
+    adapter.reconcile()
+    first = next(state for state in saved if state["executions"])
+    assert first["executions"][0]["instrument"] == "OPTION" and first["executions"][0]["multiplier"] == 100 and first["executions"][0]["effect"] == "OPEN"
+    stock, stock_broker, stock_saved = build(exe)
+    stock.reconcile()
+    receipt = submit_stock(stock)
+    stock_broker.fill(receipt["order_id"], 3, "100")
+    stock.reconcile()
+    assert "instrument" not in stock.executions[0] and "multiplier" not in stock.executions[0]     # stock executions are as they were

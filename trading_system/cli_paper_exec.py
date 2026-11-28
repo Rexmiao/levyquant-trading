@@ -60,7 +60,7 @@ from .options import INDEX_ROOTS, OptionContract
 from .orders import option_tick_size
 from .paper_oauth_read import OAuthReadError
 from .rest_paper import _CONSTANTS, _ORDER_STATUS, _price
-from .veighna_bridge import _TERMINAL, BridgeError, FutuPaperAdapter, _at, _decimal, _integer, _symbol
+from .veighna_bridge import _SYMBOL, _TERMINAL, BridgeError, FutuPaperAdapter, _at, _decimal, _integer, _symbol
 
 
 _ACCOUNT = re.compile(r"[0-9]{1,40}\Z")
@@ -133,10 +133,10 @@ def _account_fingerprint(account_id):
 def option_acceptance_recorded(account_id):
     """Both records must exist for this very account: the stock one and the option one."""
     return (isinstance(account_id, str) and acceptance_recorded(account_id)
-            and acceptance_recorded(account_id, file=OPTION_ACCEPTANCE_FILE))
+            and acceptance_recorded(account_id, file=OPTION_ACCEPTANCE_FILE, kind="OPTION"))
 
 
-def acceptance_recorded(account_id=None, *, file=ACCEPTANCE_FILE):
+def acceptance_recorded(account_id=None, *, file=ACCEPTANCE_FILE, kind=None):
     """Did paper-accept pass on this computer? With an account id: for that very account?"""
     folder = acceptance_dir()
     if folder is None:
@@ -147,12 +147,13 @@ def acceptance_recorded(account_id=None, *, file=ACCEPTANCE_FILE):
         return False
     if (not isinstance(saved, dict) or saved.get("schema") != 1 or saved.get("status") != "ACCEPTED"
             or saved.get("backend") != "CLI_sim_trade" or not isinstance(saved.get("account_fingerprint"), str)
-            or not re.fullmatch(r"[0-9a-f]{64}", saved["account_fingerprint"])):
+            or not re.fullmatch(r"[0-9a-f]{64}", saved["account_fingerprint"])
+            or saved.get("kind") != kind):          # a copy of the stock record is not an option record
         return False
     return account_id is None or saved["account_fingerprint"] == _account_fingerprint(account_id)
 
 
-def _record_acceptance(account_id, *, at, symbol, checks, file=ACCEPTANCE_FILE,
+def _record_acceptance(account_id, *, at, symbol, checks, file=ACCEPTANCE_FILE, kind=None,
                        covers="one limit buy placed, read back and cancelled; not fills, sells or a live session"):
     folder = acceptance_dir()
     if folder is None:
@@ -161,6 +162,8 @@ def _record_acceptance(account_id, *, at, symbol, checks, file=ACCEPTANCE_FILE,
     folder.mkdir(parents=True, exist_ok=True)
     body = {"schema": 1, "status": "ACCEPTED", "backend": "CLI_sim_trade", "account_fingerprint": _account_fingerprint(account_id),
             "accepted_at": at.isoformat(), "symbol": symbol, "checks_passed": checks, "covers": covers}
+    if kind is not None:
+        body["kind"] = kind
     temporary = folder / (file + ".tmp")
     temporary.write_text(json.dumps(body, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(temporary, folder / file)
@@ -261,6 +264,8 @@ class OfficialCliContext:
         # Filled by the position read: option rows that could be read, and the
         # symbols of option-looking rows that could not (a short, a fraction, a duplicate).
         self.option_positions, self.unreadable_option_symbols = [], frozenset()
+        # Rows that are neither a stock ticker nor a contract that can be named.
+        self.unidentified_position_rows = 0
 
     def bind_known(self, remarks, order_ids):
         """Tell the context which remarks and order ids belong to this system."""
@@ -317,22 +322,27 @@ class OfficialCliContext:
         self._identity(kwargs)
         data = self._run("sim", "position", "--account", self.account_id, "--market", "US")
         rows, ignored = [], 0
-        options, unreadable = {}, set()
+        options, unreadable, unidentified = {}, set(), 0
         for row in self._list(data, "positions"):
             raw = row.get("symbol")
             if isinstance(raw, str) and _OPTION_LIKE.fullmatch(raw):
                 # The same list carries option rows. They never enter the stock
-                # view. A row that cannot be read exactly is remembered by its
-                # symbol, so that nothing is traded in that contract.
+                # view. A row that names a contract but cannot be read exactly
+                # (a short, a fraction, a duplicate) blocks that contract. A row
+                # that looks like an option but names no contract in the form
+                # this system writes blocks every option order.
                 ignored += 1
                 name = raw[3:] if raw.startswith("US.") else raw
+                contract = _option_contract(raw)
+                if contract is None or contract.symbol != name:
+                    unidentified += 1
+                    continue
                 try:
-                    contract = _option_contract(raw)
                     quantity = _integer(row.get("qty"), "option position quantity", minimum=0)
                     available = row.get("qty_avbl")
                     sellable = _integer(available, "sellable contracts", minimum=0) if available not in _EMPTY else None
-                    if (contract is None or contract.symbol != name or name in options or name in unreadable
-                            or row.get("pstn_type") not in (None, 0) or (sellable is not None and sellable > quantity)):
+                    if (name in options or name in unreadable or row.get("pstn_type") not in (None, 0)
+                            or (sellable is not None and sellable > quantity)):
                         raise BridgeError("not a plain long option position")
                 except BridgeError:
                     options.pop(name, None)
@@ -353,12 +363,16 @@ class OfficialCliContext:
                     raise BridgeError("not a plain long stock position")
             except BridgeError:
                 ignored += 1
+                name = raw[3:] if isinstance(raw, str) and raw.startswith("US.") else raw
+                if not isinstance(name, str) or not _SYMBOL.fullmatch(name):
+                    unidentified += 1               # not a stock ticker either: it could be any contract
                 continue
             rows.append({"code": "US." + symbol, "qty": quantity, "can_sell_qty": sellable})
         if len({row["code"] for row in rows}) != len(rows):
             raise BridgeError("Ambiguous duplicate paper positions require reconciliation.")
         self.ignored_positions = ignored
         self.option_positions, self.unreadable_option_symbols = list(options.values()), frozenset(unreadable)
+        self.unidentified_position_rows = unidentified
         return 0, rows
 
     @staticmethod
@@ -506,6 +520,7 @@ class CliPaperAdapter(FutuPaperAdapter):
         # Option orders stay refused unless the factory found this account's option acceptance record.
         self.option_enabled = False
         self._option_positions, self._unreadable_options = [], frozenset()
+        self._unidentified_positions, self._chain_contracts = 0, frozenset()
         self.reason = "An official CLI context bound to the selected US paper account is required."
         if context is None or account_metadata is None:
             return
@@ -567,13 +582,45 @@ class CliPaperAdapter(FutuPaperAdapter):
                     raise NotSentError("The paper order was not sent; nothing reached the broker.") from None
                 raise
 
-    def _check_option_order(self, *, client_id, symbol, side, effect, quantity, price, bid, ask, quote_at, as_of, penny):
-        """Every check an option order must pass before anything is saved. Returns (payload, contract, price text)."""
-        if self.option_enabled is not True:
-            raise BridgeError("Option orders have not been accepted on this computer for this paper account.")
+    def register_option_contracts(self, contracts):
+        """Contracts read from the service's own option chain in this process. Only these may be bought to open."""
+        names = set()
+        for contract in contracts:
+            if not isinstance(contract, OptionContract) or contract.underlying in INDEX_ROOTS:
+                raise BridgeError("Only contracts read from an option chain can be registered.")
+            names.add(contract.symbol)
+        self._chain_contracts = frozenset(self._chain_contracts | names)
+
+    @staticmethod
+    def _option_payload(*, symbol, side, effect, quantity, price):
+        """What the order is, from its arguments alone. Returns (payload, contract, price text)."""
         if side not in ("BUY", "SELL") or effect not in ("OPEN", "CLOSE"):
             raise BridgeError("An option order states BUY or SELL and OPEN or CLOSE.")
-        if (side, effect) not in (("BUY", "OPEN"), ("SELL", "CLOSE")):
+        contract = _option_contract(symbol)
+        if contract is None or not _OPTION_CODE.fullmatch(contract.code):
+            raise BridgeError("The option contract cannot be read, or is an index option.")
+        # Exactly what was written, never a looser reading of it: 2_0 is not twenty contracts.
+        if type(quantity) is not int or not _CONTRACTS.fullmatch(str(quantity)):
+            raise BridgeError("The number of contracts must be a whole number from 1 to 999.")
+        if isinstance(price, str):
+            if not _OPTION_PRICE.fullmatch(price):
+                raise BridgeError("The option limit price cannot be sent exactly.")
+        elif type(price) not in (int, Decimal):
+            raise BridgeError("The option limit price must be text or an exact decimal, never a float.")
+        text = wire_price(price)
+        limit = Decimal(text)
+        if not _OPTION_PRICE.fullmatch(text) or limit != Decimal(price):
+            raise BridgeError("The option limit price cannot be sent exactly.")
+        payload = {"symbol": contract.symbol, "side": side, "quantity": quantity, "price": str(limit),
+                   "instrument": "OPTION", "effect": effect}
+        return payload, contract, text
+
+    def _check_option_order(self, *, client_id, payload, contract, bid, ask, quote_at, as_of, penny):
+        """Every check a NEW option order must pass before anything is saved."""
+        side, quantity, limit = payload["side"], payload["quantity"], Decimal(payload["price"])
+        if self.option_enabled is not True:
+            raise BridgeError("Option orders have not been accepted on this computer for this paper account.")
+        if (side, payload["effect"]) not in (("BUY", "OPEN"), ("SELL", "CLOSE")):
             raise BridgeError("Selling options to open, and buying to close a short, are not available yet.")
         if self.expiry_managed_by_system is not True:
             raise BridgeError("The broker gives no order duration; this system's close-of-day cancel must be active before a new paper order.")
@@ -583,24 +630,8 @@ class CliPaperAdapter(FutuPaperAdapter):
             raise BridgeError("Configure a durable persist_state sink before a paper submission.")
         if not isinstance(client_id, str) or not _CLIENT_ID.fullmatch(client_id):
             raise BridgeError("A client_id must start with a letter or digit and be at most 48 characters.")
-        contract = _option_contract(symbol)
-        if contract is None or not _OPTION_CODE.fullmatch(contract.code):
-            raise BridgeError("The option contract cannot be read, or is an index option.")
-        quantity = _integer(quantity, "contracts")
-        if not _CONTRACTS.fullmatch(str(quantity)):
-            raise BridgeError("The number of contracts is outside what one order may carry.")
-        text = wire_price(price)
-        limit = Decimal(text)
-        if not _OPTION_PRICE.fullmatch(text) or limit != _decimal(price, "limit price"):
-            raise BridgeError("The option limit price cannot be sent exactly.")
         if type(penny) is not bool or limit % option_tick_size(limit, penny) != 0:
             raise BridgeError("The option limit price is not on the price grid.")
-        payload = {"symbol": contract.symbol, "side": side, "quantity": quantity, "price": str(limit),
-                   "instrument": "OPTION", "effect": effect}
-        if client_id in self.intents:
-            if self.intents[client_id]["payload"] != payload:
-                raise BridgeError("A client_id cannot represent changed order economics.")
-            return payload, contract, text
         if quote_at is None or as_of is None:
             raise BridgeError("A fresh timestamped quote is required for a paper order.")
         now = _at(as_of)
@@ -615,7 +646,10 @@ class CliPaperAdapter(FutuPaperAdapter):
             raise BridgeError("Reconcile/finish the existing paper order before another submission.")
         # What this system holds of the contract must be all the account holds of
         # it. Otherwise an order here would open, close or net against something
-        # placed by hand.
+        # placed by hand. A row that cannot be tied to a contract at all could be
+        # any contract, so it stops every option order.
+        if self._unidentified_positions:
+            raise BridgeError("The account holds something this system cannot identify; no option order is sent until it is gone.")
         if contract.symbol in self._unreadable_options:
             raise BridgeError("The account holds this contract in a form this system cannot read; nothing is traded in it.")
         owned = self.owned_quantity(contract.symbol)
@@ -624,6 +658,11 @@ class CliPaperAdapter(FutuPaperAdapter):
             raise BridgeError("The account's position in this contract differs from what this system itself opened; nothing is traded in it.")
         premium = limit * contract.multiplier * quantity
         if side == "BUY":
+            # A contract to open must have come from the service's own chain in this
+            # run: a code that merely parses may not exist, or may be an index option
+            # the built-in list does not know.
+            if contract.symbol not in self._chain_contracts:
+                raise BridgeError("The contract was not read from the option chain in this run; nothing is opened in it.")
             if limit > ask:
                 raise BridgeError("An option buy limit above the ask is refused.")
             if premium > self.max_order_notional:
@@ -638,27 +677,34 @@ class CliPaperAdapter(FutuPaperAdapter):
             if rows[0].get("can_sell_qty") is None or quantity > rows[0]["can_sell_qty"]:
                 raise BridgeError("The sellable contracts are unknown or fewer than the order.")
         self._cli.check_grant()
-        return payload, contract, text
 
     def submit_option_limit(self, *, client_id, symbol, side, effect, quantity, price, bid=None, ask=None,
                             quote_at=None, as_of=None, penny=False):
         """One option limit order: buy to open, or sell to close contracts this system bought.
 
-        ``quantity`` is contracts, ``price`` the premium per share. Refusals before
-        the intent is saved are NotSentError: nothing was saved or sent.
+        ``quantity`` is contracts, ``price`` the premium per share. For a client_id
+        that is new, a refusal is NotSentError: nothing was saved or sent. For a
+        client_id that already has an intent, the saved receipt is returned when
+        the order is the same; anything else is a plain BridgeError, because that
+        order may be at the broker.
         """
         with self._lock:
             self._ready()
+            existing = isinstance(client_id, str) and client_id in self.intents
             try:
-                payload, contract, text = self._check_option_order(
-                    client_id=client_id, symbol=symbol, side=side, effect=effect, quantity=quantity, price=price,
-                    bid=bid, ask=ask, quote_at=quote_at, as_of=as_of, penny=penny)
+                payload, contract, text = self._option_payload(symbol=symbol, side=side, effect=effect, quantity=quantity, price=price)
+                if existing:
+                    if self.intents[client_id]["payload"] != payload:
+                        raise BridgeError("A client_id cannot represent changed order economics.")
+                    return deepcopy(self.intents[client_id])
+                self._check_option_order(client_id=client_id, payload=payload, contract=contract, bid=bid, ask=ask,
+                                         quote_at=quote_at, as_of=as_of, penny=penny)
             except NotSentError:
                 raise
-            except (BridgeError, ValueError) as error:
+            except (BridgeError, ValueError, ArithmeticError) as error:
+                if existing:
+                    raise BridgeError(str(error)) from None
                 raise NotSentError(str(error)) from None
-            if client_id in self.intents:
-                return deepcopy(self.intents[client_id])
             try:
                 return self._commit_and_send(client_id, payload, {"price": text, "qty": payload["quantity"],
                                                                   "code": contract.code, "market": "US_OPTION"})
@@ -666,6 +712,15 @@ class CliPaperAdapter(FutuPaperAdapter):
                 if self.intents[client_id]["status"] == "NOT_SENT":
                     raise NotSentError("The paper order was not sent; nothing reached the broker.") from None
                 raise
+
+    def _execution_tags(self, order):
+        # Quantity is contracts and price is premium per share. Whoever books an
+        # option execution must multiply by the contract multiplier.
+        payload = self.intents[order["client_id"]]["payload"]
+        if payload.get("instrument") != "OPTION":
+            return {}
+        return {"instrument": "OPTION", "multiplier": OptionContract.parse_symbol(payload["symbol"]).multiplier,
+                "effect": payload["effect"]}
 
     def _market(self, order_id):
         payload = self.intents[self.orders[order_id]["client_id"]]["payload"]
@@ -768,14 +823,6 @@ class CliPaperAdapter(FutuPaperAdapter):
                     self.requires_reconciliation = True
                     raise BridgeError("The paper order's economics conflict with the original limit intent.")
             result = super().process_order_snapshot(row, trusted_query=trusted_query)
-            if result.get("execution") and previous is not None and payload.get("instrument") == "OPTION":
-                # Quantity is contracts and price is premium per share. Whoever
-                # books this must multiply by the contract multiplier.
-                tags = {"instrument": "OPTION", "multiplier": OptionContract.parse_symbol(payload["symbol"]).multiplier,
-                        "effect": payload["effect"]}
-                self.executions[-1].update(tags)
-                result["execution"].update(tags)
-                self._persist(required=True)
             if result.get("status") == "updated" and "time_in_force_raw" in row:
                 order = self.orders[str(row["order_id"])]
                 # Kept for audit. Missing is expected and is never read as DAY.
@@ -786,6 +833,11 @@ class CliPaperAdapter(FutuPaperAdapter):
                     order["duration_or_session_violation"] = True
                 self._persist(required=True)
             return result
+
+    def _take_option_view(self):
+        self._option_positions = deepcopy(self._cli.option_positions)
+        self._unreadable_options = frozenset(self._cli.unreadable_option_symbols)
+        self._unidentified_positions = self._cli.unidentified_position_rows
 
     def _violations(self):
         """A violation matters while the order can still trade."""
@@ -798,6 +850,11 @@ class CliPaperAdapter(FutuPaperAdapter):
             self._ready()
             self._cli.bind_known(self.intents, self.orders)
             result = super().reconcile()
+            # The shared method has just declared the account reconciled. This
+            # one is not finished: if anything below fails, the adapter must
+            # stay untrusted, and it must not keep an older picture of the options.
+            self.requires_reconciliation = True
+            self._take_option_view()
             returned = {str(row.get("order_id")) for row in result.get("orders", [])}
             # The list holds today's orders only. An order of this system that was
             # still working and is no longer listed cannot be resolved from here.
@@ -822,8 +879,7 @@ class CliPaperAdapter(FutuPaperAdapter):
             funds = self._rows(self.context.accinfo_query(currency="USD", refresh_cache=True, **self._kwargs()), "funds")
             positions = self._rows(self.context.position_list_query(refresh_cache=True, **self._kwargs()), "positions")
             self._funds, self._positions = deepcopy(funds), deepcopy(positions)
-            self._option_positions = deepcopy(self._cli.option_positions)
-            self._unreadable_options = frozenset(self._cli.unreadable_option_symbols)
+            self._take_option_view()
             violations = self._violations()
             unresolved = any(intent["status"] == "SUBMISSION_UNKNOWN" for intent in self.intents.values())
             reappeared = [order_id for order_id, order in self.orders.items()
@@ -841,6 +897,7 @@ class CliPaperAdapter(FutuPaperAdapter):
                           positions_ignored=self._cli.ignored_positions,
                           option_positions_read=len(self._option_positions),
                           option_positions_unreadable=len(self._unreadable_options),
+                          positions_unidentified=self._unidentified_positions,
                           expiry_managed_by_system=self.expiry_managed_by_system,
                           own_orders_missing_from_list=len(missing), cancels_rearmed=len(rearmed),
                           duration_or_session_violations=len(violations))
