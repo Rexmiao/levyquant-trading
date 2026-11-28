@@ -23,10 +23,16 @@ import hashlib
 import json
 import re
 
-from .orders import MAX_NOTIONAL, MAX_QUANTITY, OrderError, OrderSpec, tick_size
+from .options import INDEX_ROOTS
+from .orders import MAX_CONTRACTS, MAX_NOTIONAL, MAX_QUANTITY, OrderError, OrderSpec, option_tick_size, tick_size
 
 
 STOP_CHILD_MODES = ("MARKET", "PROTECTED_LIMIT")
+# The only ways a short option may ever be opened: each has a loss that is known and covered in
+# advance. There is deliberately no entry for a naked short call or an uncovered short put.
+SHORT_MODES = ("CASH_SECURED_PUT", "COVERED_CALL", "VERTICAL_SPREAD")
+OPTION_STRUCTURES = ("VERTICAL_SPREAD",)
+_UNDERLYING = re.compile(r"[A-Z]{1,6}\Z")
 _STRATEGY = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,159}\Z")
 _DECIMAL = re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,6})?\Z")
 _REPORT_SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,2})?\Z")
@@ -34,6 +40,189 @@ _REPORT_SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,2})?\Z")
 
 def _fail(code):
     raise OrderError(code) from None
+
+
+def _amount(value, code, *, zero=False):
+    if not isinstance(value, str) or not _DECIMAL.fullmatch(value):
+        _fail(code)
+    amount = Decimal(value)
+    if not (0 <= amount if zero else 0 < amount) or amount > MAX_NOTIONAL:
+        _fail(code)
+    return amount
+
+
+@dataclass(frozen=True)
+class OptionPolicy:
+    """The user's limits for options. Every field must be written by the user: there are no defaults.
+
+    Without these limits a strategy cannot trade options at all. Selling to
+    open and multi-leg structures are off unless the user lists them, and in
+    this version they are refused in code even when listed.
+    """
+    allowed_underlyings: tuple
+    penny_increment_underlyings: tuple
+    max_contracts_per_order: int
+    max_open_contracts: int
+    max_premium_per_order: str
+    max_total_premium_at_risk: str
+    min_days_to_expiry: int
+    max_days_to_expiry: int
+    no_open_within_days_of_expiry: int
+    max_spread_fraction: str
+    min_bid: str
+    fee_reserve_per_contract: str
+    short_modes: tuple
+    max_short_contracts: int
+    max_defined_risk_per_position: str
+    max_total_defined_risk: str
+    allowed_structures: tuple
+    auto_short_open: bool
+
+    def __post_init__(self):
+        for name, allowed in (("allowed_underlyings", None), ("penny_increment_underlyings", None),
+                              ("short_modes", SHORT_MODES), ("allowed_structures", OPTION_STRUCTURES)):
+            value = getattr(self, name)
+            if isinstance(value, list):
+                value = tuple(value)
+                object.__setattr__(self, name, value)
+            if not isinstance(value, tuple) or len(set(value)) != len(value) or not all(isinstance(item, str) for item in value):
+                _fail("INVALID_OPTION_POLICY_LIST")
+            if allowed is None:
+                if not all(_UNDERLYING.fullmatch(item) for item in value) or any(item in INDEX_ROOTS for item in value):
+                    _fail("INVALID_OPTION_UNDERLYING")
+            elif not set(value) <= set(allowed):
+                _fail("INVALID_OPTION_POLICY_LIST")
+        if not self.allowed_underlyings or not set(self.penny_increment_underlyings) <= set(self.allowed_underlyings):
+            _fail("INVALID_OPTION_UNDERLYING")
+        if type(self.max_contracts_per_order) is not int or not 1 <= self.max_contracts_per_order <= MAX_CONTRACTS:
+            _fail("INVALID_OPTION_POLICY_QUANTITY")
+        if type(self.max_open_contracts) is not int or not self.max_contracts_per_order <= self.max_open_contracts <= 10_000:
+            _fail("INVALID_OPTION_POLICY_QUANTITY")
+        if type(self.max_short_contracts) is not int or not 0 <= self.max_short_contracts <= 10_000:
+            _fail("INVALID_OPTION_POLICY_QUANTITY")
+        per_order = _amount(self.max_premium_per_order, "INVALID_OPTION_POLICY_AMOUNT")
+        if _amount(self.max_total_premium_at_risk, "INVALID_OPTION_POLICY_AMOUNT") < per_order:
+            _fail("INVALID_OPTION_POLICY_AMOUNT")
+        for name in ("min_bid", "fee_reserve_per_contract", "max_defined_risk_per_position", "max_total_defined_risk"):
+            _amount(getattr(self, name), "INVALID_OPTION_POLICY_AMOUNT", zero=True)
+        if not 0 < _amount(self.max_spread_fraction, "INVALID_OPTION_POLICY_SPREAD") <= 1:
+            _fail("INVALID_OPTION_POLICY_SPREAD")
+        days = (self.min_days_to_expiry, self.max_days_to_expiry, self.no_open_within_days_of_expiry)
+        if any(type(value) is not int for value in days) or not 0 <= self.min_days_to_expiry <= self.max_days_to_expiry <= 1100:
+            _fail("INVALID_OPTION_POLICY_DAYS")
+        # How the paper account treats a contract on its expiry day is not measured,
+        # so nothing may be opened on that day: the margin must be at least one day.
+        if not 1 <= self.no_open_within_days_of_expiry <= 60:
+            _fail("INVALID_OPTION_POLICY_DAYS")
+        if type(self.auto_short_open) is not bool:
+            _fail("INVALID_POLICY_FLAG")
+        # Limits that contradict each other describe a policy that can never do what it seems to allow.
+        if self.no_open_within_days_of_expiry > self.max_days_to_expiry:
+            _fail("INVALID_OPTION_POLICY_DAYS")
+        if Decimal(self.max_defined_risk_per_position) > Decimal(self.max_total_defined_risk):
+            _fail("INVALID_OPTION_POLICY_AMOUNT")
+        if not self.short_modes and (self.max_short_contracts or Decimal(self.max_total_defined_risk) or self.auto_short_open):
+            _fail("SHORT_LIMITS_WITHOUT_A_SHORT_MODE")
+
+    @classmethod
+    def from_dict(cls, value):
+        names = {field.name for field in fields(cls)}
+        if not isinstance(value, dict) or set(value) != names:      # every limit must be stated: nothing is assumed
+            _fail("INVALID_OPTION_POLICY_FIELDS")
+        try:
+            return cls(**value)
+        except TypeError:
+            _fail("INVALID_OPTION_POLICY_FIELDS")
+
+    def to_dict(self):
+        return {field.name: (list(value) if isinstance(value := getattr(self, field.name), tuple) else value) for field in fields(self)}
+
+    def tick(self, contract, price):
+        return option_tick_size(price, contract.underlying in self.penny_increment_underlyings)
+
+    def check_order(self, spec, *, today, open_contracts, premium_at_risk, held_contracts):
+        """Refuse an option order that exceeds what the user allowed.
+
+        ``open_contracts`` is how many long contracts this system holds or has
+        working to open; ``premium_at_risk`` is the premium already paid or
+        committed for them, in USD. ``held_contracts`` is how many long
+        contracts of THIS exact contract the system itself owns and has not
+        already committed to a working sell.
+
+        The broker's interface has no open/close flag, so "CLOSE" is only this
+        system's own statement. It is believed only as far as the system's own
+        holdings prove it: a sell to close may not exceed ``held_contracts``.
+        Within that, a closing order is never refused for size or value, and
+        it stays possible when the underlying is no longer allowed or the
+        contract is cheap: a position must always be closable.
+        """
+        if not isinstance(spec, OrderSpec) or spec.instrument_type != "OPTION":
+            _fail("INVALID_ORDER")
+        if type(today) is not date or type(open_contracts) is not int or open_contracts < 0:
+            _fail("INVALID_OPTION_STATE")
+        if type(held_contracts) is not int or held_contracts < 0:
+            _fail("INVALID_OPTION_STATE")
+        if not isinstance(premium_at_risk, Decimal) or not premium_at_risk.is_finite() or premium_at_risk < 0:
+            _fail("INVALID_OPTION_STATE")
+        contract = spec.contract
+        limit = Decimal(spec.limit_price)
+        if contract.is_expired(today):
+            _fail("OPTION_CONTRACT_EXPIRED")
+        if spec.position_effect == "CLOSE":
+            if spec.side == "BUY":
+                # Buying to close needs a short position, and none can exist yet. Without this
+                # refusal the label alone would let an unlimited opening buy through.
+                _fail("SHORT_OPTIONS_NOT_AVAILABLE_YET")
+            if spec.quantity > held_contracts:
+                _fail("SELL_EXCEEDS_CONTRACTS_HELD")           # beyond the holding it would open a short
+            return spec
+        if contract.underlying not in self.allowed_underlyings:
+            _fail("OPTION_UNDERLYING_NOT_ALLOWED")
+        if limit % self.tick(contract, limit) != 0:
+            _fail("OPTION_PRICE_OFF_TICK")
+        if spec.side == "SELL":
+            # Selling to open. Off unless the user listed a covered form, and not built yet even then.
+            _fail("SHORT_OPTIONS_NOT_AVAILABLE_YET" if self.short_modes else "SHORT_OPTIONS_NOT_ALLOWED")
+        if spec.quantity > self.max_contracts_per_order:
+            _fail("CONTRACTS_EXCEED_POLICY")
+        if open_contracts + spec.quantity > self.max_open_contracts:
+            _fail("TOO_MANY_OPEN_CONTRACTS")
+        remaining = contract.days_to_expiry(today)
+        if remaining < self.no_open_within_days_of_expiry or not self.min_days_to_expiry <= remaining <= self.max_days_to_expiry:
+            _fail("EXPIRY_OUTSIDE_POLICY")
+        premium = contract.premium_value(limit, spec.quantity) + Decimal(self.fee_reserve_per_contract) * spec.quantity
+        if premium > Decimal(self.max_premium_per_order) or premium > Decimal(spec.max_notional):
+            _fail("PREMIUM_EXCEEDS_POLICY")
+        if premium_at_risk + premium > Decimal(self.max_total_premium_at_risk):
+            _fail("TOTAL_PREMIUM_EXCEEDS_POLICY")
+        return spec
+
+    def check_quote(self, spec, *, bid, ask):
+        """Refuse to act on a quote that is unusable or too far from the order's limit.
+
+        The width and minimum-bid rules apply to opening orders only. A closing
+        order must stay possible in a cheap contract, where even a one-increment
+        market is wide in relative terms and the bid may be zero.
+        """
+        if not isinstance(spec, OrderSpec) or spec.instrument_type != "OPTION":
+            _fail("INVALID_ORDER")
+        for value in (bid, ask):
+            if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+                _fail("INVALID_OPTION_QUOTE")
+        opening = spec.position_effect == "OPEN"
+        if ask <= 0 or ask < bid or opening and bid <= 0:
+            _fail("OPTION_QUOTE_ONE_SIDED")
+        if opening and (ask - bid) / ((ask + bid) / 2) > Decimal(self.max_spread_fraction):
+            _fail("OPTION_SPREAD_TOO_WIDE")
+        if opening and bid < Decimal(self.min_bid):
+            _fail("OPTION_BID_BELOW_MINIMUM")
+        # The increment is taken at the price it is applied to.
+        limit, tick = Decimal(spec.limit_price), self.tick(spec.contract, ask if spec.side == "BUY" else max(bid, Decimal("0.01")))
+        # A buy may not bid more than one increment above the offer, a sell not less than one below the bid:
+        # a mistyped limit must not trade far through the market.
+        if spec.side == "BUY" and limit > ask + tick or spec.side == "SELL" and limit < bid - tick:
+            _fail("OPTION_LIMIT_THROUGH_THE_MARKET")
+        return spec
 
 
 @dataclass(frozen=True)
@@ -54,8 +243,14 @@ class StrategyPolicy:
     close_lead_minutes: int = 5
     # How many shares the strategy holds when it is "in". At most max_quantity_per_order.
     order_quantity: int = 1
+    # The user's option limits. None means this strategy does not trade options.
+    options: OptionPolicy | None = None
 
     def __post_init__(self):
+        if isinstance(self.options, dict):
+            object.__setattr__(self, "options", OptionPolicy.from_dict(self.options))
+        if self.options is not None and not isinstance(self.options, OptionPolicy):
+            _fail("INVALID_OPTION_POLICY_FIELDS")
         if (type(self.order_quantity) is not int or type(self.max_quantity_per_order) is not int
                 or not 1 <= self.order_quantity <= self.max_quantity_per_order):
             _fail("INVALID_POLICY_QUANTITY")
@@ -99,7 +294,11 @@ class StrategyPolicy:
             _fail("INVALID_POLICY_FIELDS")
 
     def to_dict(self):
-        return {field.name: getattr(self, field.name) for field in fields(self)}
+        result = {field.name: getattr(self, field.name) for field in fields(self) if field.name != "options"}
+        if self.options is not None:
+            # Left out when absent, so the identity of every policy without options is unchanged.
+            result["options"] = self.options.to_dict()
+        return result
 
     def policy_id(self):
         """Changes whenever any limit changes, so an approval binds to one version."""
@@ -124,7 +323,10 @@ class StrategyPolicy:
             _fail("INVALID_POLICY_FLAG")
         if spec.session == "EXTENDED" and not self.allow_extended_hours:
             _fail("EXTENDED_HOURS_NOT_ALLOWED")
-        if spec.side == "SELL":
+        if spec.instrument_type != "EQUITY":
+            # Options have limits of their own (OptionPolicy.check_order); the stock limits say nothing about them.
+            _fail("OPTIONS_NOT_ENABLED" if self.options is None else "USE_OPTION_LIMITS")
+        if spec.position_effect == "CLOSE":
             return spec
         if near_close and (self.cancel_unfilled_before_close or self.flatten_before_close):
             _fail("NEW_ENTRY_REFUSED_NEAR_CLOSE")

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="panel-token" content="__PANEL_TOKEN__">
+<title>Lévy Quant Trading System · local panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav">
+  <span class="brand">Lévy Quant</span>
+  <nav aria-label="Sections" data-i18n-label="aria.sections">
+    <a href="#tickets" data-i18n="nav.tickets">Tickets</a>
+    <a href="#new" data-i18n="nav.new">New ticket</a>
+    <a href="#working" data-i18n="nav.working">Working orders</a>
+    <a href="#report" data-i18n="nav.report">Daily report</a>
+  </nav>
+  <div class="tools">
+    <button type="button" id="language" class="ghost" aria-label="切换到中文">中文</button>
+    <button type="button" id="theme" class="ghost" aria-label="Switch between dark and light" data-i18n-label="aria.theme">◐</button>
+  </div>
+</header>
+<div class="banner" data-i18n="banner">Local panel on this computer only. It writes to the local ledger; orders are sent by the running watch loop, never from this page. Paper account only.</div>
+
+<main>
+  <div class="strip" id="strip" aria-live="polite"></div>
+  <div class="alerts" id="alerts" role="alert"></div>
+
+  <div class="cols">
+    <div>
+      <section class="panel" id="tickets">
+        <h2 data-i18n="tickets.title">Tickets</h2>
+        <div class="scroll"><table><thead><tr>
+          <th scope="col" data-i18n="col.order">Order</th><th scope="col" data-i18n="col.status">Status</th><th scope="col" data-i18n="col.action">Action</th>
+        </tr></thead><tbody id="ticket-rows"></tbody></table></div>
+        <p class="empty" id="ticket-empty" hidden data-i18n="tickets.empty">No tickets yet.</p>
+      </section>
+
+      <section class="panel" id="proposals">
+        <h2 data-i18n="proposals.title">Strategy proposals</h2>
+        <div class="scroll"><table><thead><tr>
+          <th scope="col" data-i18n="col.time">Time</th><th scope="col" data-i18n="col.status">Status</th><th scope="col" data-i18n="col.reason">Reason</th><th scope="col" data-i18n="col.action">Action</th>
+        </tr></thead><tbody id="proposal-rows"></tbody></table></div>
+        <p class="empty" id="proposal-empty" hidden data-i18n="proposals.empty">The strategy has proposed nothing yet.</p>
+      </section>
+
+      <section class="panel" id="working">
+        <h2 data-i18n="working.title">Working orders of this system</h2>
+        <div class="scroll"><table><thead><tr>
+          <th scope="col" data-i18n="col.order">Order</th><th scope="col" data-i18n="col.status">Status</th><th scope="col" data-i18n="col.source">Source</th>
+        </tr></thead><tbody id="working-rows"></tbody></table></div>
+        <p class="empty" id="working-empty" hidden data-i18n="working.empty">Nothing is working at the broker for this system.</p>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel" id="new">
+        <h2 data-i18n="new.title">New ticket</h2>
+        <form id="ticket" autocomplete="off">
+          <div class="grid">
+            <label><span data-i18n="f.side">Side</span>
+              <select name="side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+            <label><span data-i18n="f.quantity">Shares</span>
+              <input name="quantity" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
+            <label><span data-i18n="f.symbol">Symbol</span>
+              <input name="symbol" type="text" maxlength="12" spellcheck="false"></label>
+            <label class="wide"><span data-i18n="f.type">Order type</span>
+              <select name="order_type">
+                <option value="LIMIT" data-i18n="type.LIMIT">Limit</option>
+                <option value="STOP" data-i18n="type.STOP">Stop</option>
+                <option value="STOP_LIMIT" data-i18n="type.STOP_LIMIT">Stop-limit</option>
+                <option value="TRAILING_STOP" data-i18n="type.TRAILING_STOP">Trailing stop</option>
+                <option value="TRAILING_STOP_LIMIT" data-i18n="type.TRAILING_STOP_LIMIT">Trailing stop-limit</option>
+              </select></label>
+            <label data-for="LIMIT STOP_LIMIT"><span data-i18n="f.limit">Limit price (USD)</span>
+              <input name="limit_price" type="text" inputmode="decimal"></label>
+            <label data-for="STOP STOP_LIMIT"><span data-i18n="f.stop">Stop price (USD)</span>
+              <input name="stop_price" type="text" inputmode="decimal"></label>
+            <label data-for="TRAILING_STOP TRAILING_STOP_LIMIT"><span data-i18n="f.trailtype">Trail by</span>
+              <select name="trail_type"><option value="AMOUNT" data-i18n="trail.AMOUNT">Amount (USD)</option><option value="PERCENT" data-i18n="trail.PERCENT">Percent</option></select></label>
+            <label data-for="TRAILING_STOP TRAILING_STOP_LIMIT"><span data-i18n="f.trailvalue">Trail distance</span>
+              <input name="trail_value" type="text" inputmode="decimal"></label>
+            <label data-for="TRAILING_STOP_LIMIT"><span data-i18n="f.offset">Limit offset (USD)</span>
+              <input name="limit_offset" type="text" inputmode="decimal"></label>
+            <label><span data-i18n="f.cap">Most it may cost (USD)</span>
+              <input name="max_notional" type="text" inputmode="decimal"></label>
+          </div>
+          <p class="actions"><button type="submit" class="go" data-i18n="new.record">Record the ticket</button></p>
+          <p class="fine" data-i18n="new.note">Recording sends nothing. The ticket then waits in the list on the left for your confirmation.</p>
+        </form>
+        <div id="answer" aria-live="polite" aria-atomic="true"></div>
+      </section>
+
+      <section class="panel" id="limits">
+        <h2 data-i18n="limits.title">Limits in force</h2>
+        <div id="limits-body"></div>
+      </section>
+
+      <section class="panel" id="report">
+        <h2 data-i18n="report.title">Daily report</h2>
+        <div id="report-body"></div>
+      </section>
+
+      <section class="panel" id="events">
+        <h2 data-i18n="events.title">Recent events</h2>
+        <div class="scroll"><table><tbody id="event-rows"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+</main>
+<footer>
+  <p data-i18n="foot.1">This panel runs on your own computer and is reachable only from it. Stop it with Ctrl+C in the terminal that started it.</p>
+  <p data-i18n="foot.2">Software for learning and research, provided as is. Nothing here is investment advice.</p>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

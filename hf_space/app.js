@@ -5,7 +5,7 @@
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
 const REPO = "https://github.com/Rexmiao/levyquant-trading";
-const MODULES = ["orders.py", "triggers.py", "policy.py"];
+const MODULES = ["orders.py", "options.py", "triggers.py", "policy.py"];
 
 const ZH = {
   "skip": "跳到演示",
@@ -84,8 +84,8 @@ const ZH = {
   "run.setup": "安装指南", "run.validation": "验证记录", "run.hub": "Lévy Quant 主页",
   "foot.1": "本项目与 moomoo、富途、VeighNa 项目没有关联，也未获其认可；这些名称归各自所有者所有。",
   "foot.2": "用于学习和研究的软件，按现状提供。本页的任何内容都不构成投资建议。",
-  "prov": "演示加载的是本页构建时从仓库复制的三个文件（可能落后于主分支）：",
-  "prov.unverified": "演示加载了 orders.py、triggers.py 和 policy.py；这次没能核对它们与仓库是否一致。",
+  "prov": "演示加载的是本页构建时从仓库复制的这几个文件（可能落后于主分支）：",
+  "prov.unverified": "演示加载了订单模块的副本；这次没能核对它们与仓库是否一致。",
 };
 const EN_EXTRA = {
   "engine.ready": "Order logic loaded: the copies match the hashes recorded when this page was built",
@@ -116,8 +116,8 @@ const EN_EXTRA = {
   "act.HOLD": "Watching: quote usable, level not reached", "act.HOLD_STALE": "No usable quote (missing or 5+ seconds old): does not fire, level does not move",
   "act.HOLD_FUTURE": "Quote stamped ahead of the local clock: does not fire", "act.FIRE": "Level reached: fires, once only",
   "act.FIRE_CHILD_REJECTED": "Fired, but no child order could be built", "act.unprotected": "NOT protecting",
-  "prov": "The demo loaded copies of three repository files, taken when this page was built (they may lag behind the main branch):",
-  "prov.unverified": "The demo loaded orders.py, triggers.py and policy.py; this time they could not be checked against the repository.",
+  "prov": "The demo loaded copies of these repository files, taken when this page was built (they may lag behind the main branch):",
+  "prov.unverified": "The demo loaded its copies of the order modules; this time they could not be checked against the repository.",
 };
 const CODES = {
   QUANTITY_EXCEEDS_POLICY: ["More shares than your per-order limit allows.", "股数超过了你设定的每单上限。"],

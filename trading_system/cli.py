@@ -54,6 +54,10 @@ def parser():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("ticket_id")
     commands.add_parser("tickets", help="List recent tickets and their state")
+    panel = commands.add_parser("ui", help="Local control panel in the browser, on 127.0.0.1 only. Same journal-only actions as "
+                                           "the ticket commands; it never contacts a broker and never changes the mode")
+    panel.add_argument("--port", type=int, default=8766)
+    panel.add_argument("--no-browser", action="store_true", help="Do not open the browser; just print the address")
     check = commands.add_parser("market-check", help="Read-only: fetch real 5-minute bars through the official CLI for one moment "
                                                      "and report coverage. No journal entry, no account access, no order")
     check.add_argument("--as-of", help="UTC moment such as 2026-11-27T17:00:10Z; default is now. Only the most recent session "
@@ -147,6 +151,28 @@ def main(argv=None):
     except Exception as error:
         print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}))
         return 1
+    if args.command == "ui":
+        from trading_system.ui import panel_config, serve
+        # Mode, environment and account stay exactly as saved, whatever was passed on this command line.
+        quiet = panel_config(config)
+
+        def ready(address, _server):
+            print(json.dumps({"status": "PANEL_READY", "address": address, "stop": "Ctrl+C",
+                              "reaches_broker": False, "limits_loaded": policy is not None}, indent=2), flush=True)
+            if not args.no_browser:
+                import webbrowser
+                webbrowser.open(address)
+        try:
+            with runtime_type(quiet):            # fail now, with a clear message, if the runtime folder is not usable
+                pass
+            value = serve(lambda: runtime_type(quiet), port=args.port, ready=ready)
+        except KeyboardInterrupt:
+            value = {"status": "STOPPED"}
+        except Exception as error:
+            print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}))
+            return 1
+        print(json.dumps(value))
+        return 0
     try:
         if args.command == "shadow-replay":
             # REPLAY never opens the active journal or reads its saved mode.

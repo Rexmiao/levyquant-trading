@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("orders.py", "triggers.py", "policy.py")
+MODULES = ("orders.py", "options.py", "triggers.py", "policy.py")
 
 
 def build():

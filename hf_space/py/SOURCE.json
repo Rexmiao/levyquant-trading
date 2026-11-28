@@ -1,8 +1,9 @@
 {
   "copied_from": "trading_system/",
   "sha256": {
-    "orders.py": "9b371943123b17ebf62b29dc05436a87d9f94205caae656c05ec6c7247ad4ce6",
-    "policy.py": "12d68dedd5ee9976555281217aa80e9bce046238e7ba3bd56675e4cf8cead8e5",
+    "options.py": "1a181bbc1a2ea726b033a71ea8962127b2520ac2e0654c25e563bb8b1314d532",
+    "orders.py": "77ff7a8f4302cdbd2f8269d7354615f29a8431b8fc1f2b76d632cceaf3f125a7",
+    "policy.py": "02a03d35db52e718c98768acedb7c49273dca09553289925927af7af0785895c",
     "triggers.py": "e676abc807294e39b44d89aa5842b3258bd7b34a9551d9936964e6a38eb89e6e"
   }
 }

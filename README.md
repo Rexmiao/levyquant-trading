@@ -157,6 +157,18 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 
 A ticket is valid on the day it was created. A buy ticket is refused for a symbol the strategy manages (`--symbols`); a sell ticket for such a symbol is allowed, which is how you put a stop on shares the strategy bought.
 
+### The local panel
+
+The same journal-only actions are available in the browser, next to the command line:
+
+```powershell
+& $py -m trading_system @common ui
+```
+
+It opens `http://127.0.0.1:8766/` and shows the mode, whether the watch loop is running, tickets, strategy proposals, working orders, the limits in force, the daily report and recent events. You can record, confirm and withdraw tickets, hand a strategy proposal to the watch loop, and pause or resume. Anything that is not protecting or not being sent is shown as a warning at the top.
+
+The panel is a second way to give the commands that already exist, not a second order path. It never holds a broker connection and never changes the mode, the environment or the account, whatever options it was started with; a confirmed ticket is sent by the running watch loop, as always. It listens on this computer only (`127.0.0.1`), refuses requests that name any other host, and accepts commands only from the page it served itself. Stop it with Ctrl+C.
+
 ### Where the output goes
 
 - Every command prints its result as JSON.
@@ -177,7 +189,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 791 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 887 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.
@@ -192,6 +204,7 @@ Never commit or upload: the runtime folder, the ledger, market data, your limits
 - [Roadmap](docs/ROADMAP.md): goals, native and synthetic order types, the step-by-step plan.
 - [Validation record](docs/VALIDATION.md): every test run and every check against the real service.
 - [Authentication notes](docs/AUTH_RESEARCH.md) and [moomoo API notes](docs/MOOMOO_REST_API.md): working notes, not a contract; the official moomoo documentation is the authority.
+- [Options design](docs/OPTIONS_DESIGN.md): how options (long and short) are being added, what was measured on the real service and what is not known yet. Only the first, pure-logic step is implemented.
 - [Signal schema](specs/signal.schema.json): the fields and units of a signal message.
 
 Every document has an English and a Chinese version; the link at the top of each switches between them.

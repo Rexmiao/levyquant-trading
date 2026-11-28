@@ -1,0 +1,187 @@
+"""A local control panel in the browser, next to the command line.
+
+It shows what the command line shows (mode, working orders, tickets, the daily
+report) and offers the same journal-only actions: record, confirm or withdraw a
+ticket, queue the confirmation of a strategy proposal, pause and resume. It is
+a second way to give the commands that already exist, not a second order path:
+
+- This process never holds a broker adapter and never contacts a broker. A
+  confirmed ticket is sent, as always, by the running ``watch`` loop.
+- It never changes the mode, the environment or the account: the runtime is
+  opened with those left as saved.
+- It listens on 127.0.0.1 only. Every request must name this host, and every
+  API call must carry a token that is created at start-up and handed only to
+  the page this server itself serves. Another web page open in the same
+  browser can therefore neither read the state nor give a command.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import hmac
+import json
+from pathlib import Path
+import secrets
+
+STATIC = Path(__file__).with_name("ui_static")
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+         "/style.css": ("style.css", "text/css; charset=utf-8")}
+MAX_BODY = 16 * 1024
+TICKET_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price", "trail_type",
+                 "trail_value", "limit_offset")
+_UNKNOWN = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
+
+
+def panel_config(config):
+    """The same runtime folder and limits, with mode, environment and account left exactly as saved."""
+    return replace(config, automation_mode=None, execution_environment=None, account_scope=None, paper_account_id=None)
+
+
+def snapshot(runtime):
+    """Everything the page shows. Journal reads only; no account number, no amounts from the broker."""
+    from .cli_paper_exec import acceptance_recorded
+    status = runtime.status()
+    policy = status["policy"]
+    working = []
+    for intent in runtime._working_intents():
+        payload = json.loads(intent["payload"])
+        working.append({"id": intent["id"], "status": intent["status"], "created_at": intent["created_at"],
+                        "symbol": payload.get("symbol"), "side": payload.get("side"), "quantity": payload.get("quantity"),
+                        "price": payload.get("price"), "origin": payload.get("origin", "SIGNAL")})
+    report = runtime._last_close_report()
+    events = [{"at": row["at"], "kind": row["kind"]} for row in
+              runtime.db.execute("SELECT at,kind FROM audit ORDER BY id DESC LIMIT 40")]
+    limits = runtime.config.policy.to_dict() if runtime.config.policy is not None else None
+    return {"mode": policy["mode"], "environment": policy["environment"], "paused": bool(policy["paused"]),
+            "watch_loop_running": runtime._watch_alive(), "acceptance_recorded": acceptance_recorded(),
+            "unknown_outcomes": status["unresolved_intents"], "working_orders": working,
+            "tickets": runtime.desk.list(limit=50),
+            "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
+            "limits": limits, "symbols": list(runtime.symbols),
+            "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
+            "events": events, "counts": status["counts"], "live_supported": False}
+
+
+def act(runtime, action, body):
+    """One command. Each is journal-only, exactly like its command-line twin."""
+    try:
+        return _act(runtime, action, body)
+    except Exception as error:                  # for example an id that is not in the journal
+        return {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}
+
+
+def _act(runtime, action, body):
+    if not isinstance(body, dict):
+        return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+    if action == "ticket":
+        fields = body.get("ticket")
+        if not isinstance(fields, dict) or not set(fields) <= set(TICKET_FIELDS):
+            return {"status": "REJECTED", "reason": "UNKNOWN_TICKET_FIELD"}
+        return runtime.desk.submit(fields)
+    if action in ("ticket-confirm", "ticket-cancel", "confirm"):
+        identifier = body.get("id")
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
+            return {"status": "REJECTED", "reason": "INVALID_ID"}
+        if action == "ticket-confirm":
+            return runtime.desk.confirm(identifier)
+        if action == "ticket-cancel":
+            return runtime.desk.cancel(identifier)
+        # A strategy proposal is only ever queued for the watch loop, which owns the account.
+        return runtime.request_confirmation(identifier)
+    if action == "pause":
+        return runtime.pause("paused from the local panel")
+    if action == "resume":
+        return runtime.resume()
+    return {"status": "REJECTED", "reason": "UNKNOWN_ACTION"}
+
+
+def make_handler(open_runtime, token, port):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {"http://" + host for host in hosts}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "TradingSystemPanel"
+
+        def log_message(self, *_args):             # nothing is written to the console per request
+            return
+
+        def _send(self, code, body, kind="application/json; charset=utf-8"):
+            data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _local(self):
+            # A page on another site that resolves its own name to 127.0.0.1 would send its own host name.
+            return self.headers.get("Host") in hosts
+
+        def _authorised(self):
+            given = self.headers.get("X-Panel-Token", "")
+            origin = self.headers.get("Origin")
+            return hmac.compare_digest(given, token) and (origin is None or origin in origins)
+
+        def _run(self, function):
+            try:
+                with open_runtime() as runtime:
+                    return 200, function(runtime)
+            except Exception as error:               # the page must get an answer, never a dropped connection
+                return 200, {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}
+
+        def do_GET(self):
+            if not self._local():
+                return self._send(403, {"status": "REJECTED", "reason": "NOT_LOCAL"})
+            path = self.path.split("?", 1)[0]
+            if path in FILES:
+                name, kind = FILES[path]
+                data = (STATIC / name).read_bytes()
+                if name == "index.html":
+                    data = data.replace(b"__PANEL_TOKEN__", token.encode("ascii"))
+                return self._send(200, data, kind)
+            if path == "/api/state":
+                if not self._authorised():
+                    return self._send(403, {"status": "REJECTED", "reason": "TOKEN_REQUIRED"})
+                return self._send(*self._run(snapshot))
+            return self._send(404, {"status": "REJECTED", "reason": "NOT_FOUND"})
+
+        def do_POST(self):
+            if not self._local():
+                return self._send(403, {"status": "REJECTED", "reason": "NOT_LOCAL"})
+            if not self._authorised():
+                return self._send(403, {"status": "REJECTED", "reason": "TOKEN_REQUIRED"})
+            path = self.path.split("?", 1)[0]
+            if not path.startswith("/api/act/") or self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self._send(404, {"status": "REJECTED", "reason": "NOT_FOUND"})
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+                if not 0 <= length <= MAX_BODY:
+                    raise ValueError
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            except (ValueError, UnicodeDecodeError):
+                return self._send(400, {"status": "REJECTED", "reason": "INVALID_REQUEST"})
+            action = path[len("/api/act/"):]
+            return self._send(*self._run(lambda runtime: act(runtime, action, body)))
+
+    return Handler
+
+
+def serve(open_runtime, *, port=8766, token=None, ready=None):
+    """Serve the panel on 127.0.0.1 until interrupted. ``open_runtime`` returns a fresh runtime as a context manager."""
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("The panel port must be between 1024 and 65535.")
+    token = token or secrets.token_urlsafe(32)
+    server = HTTPServer(("127.0.0.1", port), make_handler(open_runtime, token, port))    # never 0.0.0.0
+    address = f"http://127.0.0.1:{port}/"
+    if ready is not None:
+        ready(address, server)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+    return {"status": "STOPPED", "address": address}

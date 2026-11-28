@@ -1,0 +1,293 @@
+"use strict";
+/* Local panel. It talks only to the server that served it, on this computer, and carries that server's token.
+   Text from the ledger is always inserted as text, never as markup. */
+
+const TOKEN = document.querySelector('meta[name="panel-token"]').content;
+const REFRESH_MS = 5000;
+
+const ZH = {
+  "aria.sections": "章节", "aria.theme": "切换深色与浅色", "title": "Lévy Quant 交易系统 · 本机面板",
+  "nav.tickets": "票据", "nav.new": "新票据", "nav.working": "在途订单", "nav.report": "每日报告",
+  "banner": "只在这台电脑上可用的本机面板。它只写本机账本；订单由正在运行的盯盘循环发出，从不由这个页面发出。仅限模拟账户。",
+  "tickets.title": "票据", "tickets.empty": "还没有票据。",
+  "proposals.title": "策略提案", "proposals.empty": "策略还没有提出过任何订单。",
+  "working.title": "本系统的在途订单", "working.empty": "本系统目前没有订单挂在券商处。",
+  "col.order": "订单", "col.status": "状态", "col.action": "操作", "col.time": "时间", "col.reason": "原因", "col.source": "来源",
+  "new.title": "新票据", "new.record": "记录这张票据",
+  "new.note": "记录不会发出任何东西。票据随后出现在左侧列表里，等待你确认。",
+  "f.side": "方向", "f.quantity": "股数", "f.symbol": "代码", "f.type": "订单类型",
+  "type.LIMIT": "限价", "type.STOP": "止损", "type.STOP_LIMIT": "止损限价", "type.TRAILING_STOP": "跟踪止损", "type.TRAILING_STOP_LIMIT": "跟踪止损限价",
+  "f.limit": "限价（美元）", "f.stop": "止损价（美元）", "f.trailtype": "跟踪方式", "f.trailvalue": "跟踪距离",
+  "trail.AMOUNT": "金额（美元）", "trail.PERCENT": "百分比", "f.offset": "限价偏移（美元）", "f.cap": "最多花多少（美元）",
+  "limits.title": "生效中的限额", "limits.none": "这个面板启动时没有带限额文件，所以不能记录票据。用 --policy 指定你的限额文件后重新启动面板。",
+  "limits.max_quantity_per_order": "每单最多股数", "limits.max_notional_per_order": "每张买单最多美元",
+  "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
+  "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码",
+  "report.title": "每日报告", "report.none": "还没有每日报告。盯盘循环在收盘前运行时才会写出一份。",
+  "report.provisional": "（尚未最终确定）",
+  "events.title": "最近的事件",
+  "foot.1": "这个面板运行在你自己的电脑上，也只能从这台电脑访问。在启动它的终端里按 Ctrl+C 停止。",
+  "foot.2": "用于学习和研究的软件，按现状提供。本页的任何内容都不构成投资建议。",
+  "s.mode": "运行方式", "s.env": "环境", "s.state": "状态", "s.watch": "盯盘循环", "s.gate": "下单入口", "s.unknown": "结果未知的订单",
+  "v.running": "运行中", "v.notrunning": "没有运行", "v.paused": "已暂停", "v.active": "正常", "v.open": "已验收", "v.closed": "未验收",
+  "mode.ALERT_ONLY": "只提醒", "mode.CONFIRM_BEFORE_SEND": "确认后发送", "mode.AUTO_EXECUTE": "全自动",
+  "b.pause": "暂停", "b.resume": "恢复", "b.confirm": "确认", "b.withdraw": "撤回", "b.yes": "是，确认这张订单", "b.no": "不",
+  "b.queue": "确认（交给盯盘循环）",
+  "ask.confirm": "确认后，盯盘循环会把这张订单发到模拟账户，或开始盯这张止损。确定吗？",
+  "ask.proposal": "确认后，这条提案会交给盯盘循环发出。确定吗？",
+  "a.nowatch": "盯盘循环没有运行：已确认的订单不会发出，已布防的止损没有在保护。",
+  "a.unknown": "有 {n} 张订单的结果未知，在对账查明之前不会再发出任何订单。",
+  "a.paused": "系统已暂停：不会发出新订单，已布防的止损也不会触发。",
+  "a.gate": "这台电脑还没有做过验收（paper-accept），下单入口是关闭的。",
+  "a.ticket": "票据需要注意：",
+  "a.offline": "面板连不上本机服务，显示的内容可能已经过时。它是不是在终端里被停掉了？",
+  "ans.recorded": "已记录。这是程序生成的确切文字（原文为英文）：", "ans.rejected": "被拒绝：", "ans.done": "完成：", "ans.failed": "没有成功：",
+};
+const EN = {
+  "title": "Lévy Quant Trading System · local panel",
+  "limits.none": "This panel was started without a limits file, so it cannot record tickets. Restart it with --policy pointing at your limits file.",
+  "limits.max_quantity_per_order": "Most shares per order", "limits.max_notional_per_order": "Most USD per buy order",
+  "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
+  "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages",
+  "report.none": "No daily report yet. One is written when the watch loop runs before the close.", "report.provisional": "(not final yet)",
+  "s.mode": "Mode", "s.env": "Environment", "s.state": "State", "s.watch": "Watch loop", "s.gate": "Order gate", "s.unknown": "Unknown outcomes",
+  "v.running": "running", "v.notrunning": "NOT running", "v.paused": "PAUSED", "v.active": "active", "v.open": "accepted", "v.closed": "not accepted",
+  "mode.ALERT_ONLY": "Alert only", "mode.CONFIRM_BEFORE_SEND": "Confirm before send", "mode.AUTO_EXECUTE": "Fully automatic",
+  "b.pause": "Pause", "b.resume": "Resume", "b.confirm": "Confirm", "b.withdraw": "Withdraw", "b.yes": "Yes, confirm this order", "b.no": "No",
+  "b.queue": "Confirm (hand to the watch loop)",
+  "ask.confirm": "Once confirmed, the watch loop sends this order to the paper account, or starts watching this stop. Confirm?",
+  "ask.proposal": "Once confirmed, this proposal is handed to the watch loop to send. Confirm?",
+  "a.nowatch": "The watch loop is NOT running: confirmed orders are not sent and armed stops are NOT protecting.",
+  "a.unknown": "{n} order(s) have an unknown outcome. Nothing more is sent until they are reconciled.",
+  "a.paused": "The system is paused: no new order is sent and armed stops do not fire.",
+  "a.gate": "No acceptance (paper-accept) has been recorded on this computer, so the order gate is closed.",
+  "a.ticket": "A ticket needs attention:",
+  "a.offline": "The panel cannot reach its local server, so what is shown may be out of date. Was it stopped in the terminal?",
+  "ans.recorded": "Recorded. This is the exact text the program generated:", "ans.rejected": "Refused:", "ans.done": "Done:", "ans.failed": "It did not work:",
+};
+
+let language = "en";
+let state = null;
+let offline = false;
+let asking = null;                      // the id of the row showing "are you sure"
+const english = {};
+const $ = (selector) => document.querySelector(selector);
+
+function t(key, values) {
+  let text = (language === "zh" ? ZH[key] : (EN[key] ?? english[key])) ?? EN[key] ?? english[key] ?? key;
+  for (const [name, value] of Object.entries(values || {})) text = text.replace("{" + name + "}", value);
+  return text;
+}
+function el(tag, attributes, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, value);
+  for (const child of children) node.append(child);
+  return node;
+}
+function button(label, className, onClick) {
+  const node = el("button", { type: "button", class: className || "" }, label);
+  node.addEventListener("click", onClick);
+  return node;
+}
+function clock(stamp) {
+  const date = new Date(stamp);
+  return Number.isNaN(date.getTime()) ? String(stamp) : date.toLocaleString(language === "zh" ? "zh-CN" : "en-US", { hour12: false });
+}
+
+async function api(path, body) {
+  const options = { headers: { "X-Panel-Token": TOKEN }, cache: "no-store" };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  return response.json();
+}
+async function refresh() {
+  try {
+    const next = await api("/api/state");
+    if (next && next.status !== "REJECTED" && next.status !== "FAILED") state = next;
+    offline = !next || next.status === "REJECTED" || next.status === "FAILED";
+  } catch (error) {
+    offline = true;
+  }
+  render();
+}
+async function command(action, body) {
+  const answer = $("#answer");
+  let result;
+  try { result = await api("/api/act/" + action, body || {}); } catch (error) { result = { status: "FAILED", reason: String(error) }; }
+  asking = null;
+  const refused = result.status === "REJECTED" || result.status === "FAILED" || result.confirmation || result.cancellation
+    || result.status === "CONFIRMATION_REJECTED";
+  const detail = result.confirmation || result.cancellation || result.reason || result.status || "";
+  if (action === "ticket" && !refused) {
+    answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t("ans.recorded")), el("div", { class: "ordertext" }, result.order || "")));
+    $("#ticket").reset();
+    showFields();
+  } else {
+    answer.replaceChildren(el("div", { class: refused ? "verdict-no" : "verdict-ok" }, el("strong", null, t(refused ? (action === "ticket" ? "ans.rejected" : "ans.failed") : "ans.done")), " ",
+      el("span", { class: "mono" }, String(detail)), result.warning ? el("p", null, result.warning) : ""));
+  }
+  await refresh();
+}
+
+function applyLanguage() {
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    const key = node.dataset.i18n;
+    if (!(key in english)) english[key] = node.textContent;
+    node.textContent = t(key);
+  }
+  for (const node of document.querySelectorAll("[data-i18n-label]")) {
+    const key = node.dataset.i18nLabel;
+    if (!(key in english)) english[key] = node.getAttribute("aria-label");
+    node.setAttribute("aria-label", t(key));
+  }
+  document.title = t("title");
+  const toggle = $("#language");
+  toggle.textContent = language === "zh" ? "EN" : "中文";
+  toggle.setAttribute("aria-label", language === "zh" ? "Switch to English" : "切换到中文");
+  toggle.setAttribute("lang", language === "zh" ? "en" : "zh-CN");
+  render();
+}
+function showFields() {
+  const type = $('#ticket [name="order_type"]').value;
+  for (const label of document.querySelectorAll("#ticket label[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(type);
+}
+
+function stat(key, value, tone, extra) {
+  return el("div", { class: "stat" }, el("div", { class: "k" }, t(key)), el("div", { class: "v" + (tone ? " " + tone : "") }, value), extra || "");
+}
+function needsAttention(ticket) {
+  const text = (ticket.reason || "") + " " + (ticket.warning || "");
+  return /NOT protect|NO WATCH LOOP|unknown outcome|SUBMISSION_UNKNOWN/i.test(text) || ticket.status === "SUBMISSION_UNKNOWN"
+    || ticket.status === "TRIGGERED_NOTHING_SENT" || ticket.status === "TRIGGER_INVALID";
+}
+function fill(body, empty, rows) {
+  $(body).replaceChildren(...rows);
+  $(empty).hidden = rows.length > 0;
+  $(body).closest("table").hidden = rows.length === 0;
+}
+
+function render() {
+  if (!state) {
+    $("#alerts").replaceChildren(offline ? el("div", { class: "alert" }, t("a.offline")) : "");
+    return;
+  }
+  $("#strip").replaceChildren(
+    stat("s.mode", t("mode." + state.mode)),
+    stat("s.env", state.environment),
+    stat("s.state", t(state.paused ? "v.paused" : "v.active"), state.paused ? "warn" : "good",
+      el("p", { class: "rowactions" }, button(t(state.paused ? "b.resume" : "b.pause"), "", () => command(state.paused ? "resume" : "pause")))),
+    stat("s.watch", t(state.watch_loop_running ? "v.running" : "v.notrunning"), state.watch_loop_running ? "good" : "bad"),
+    stat("s.gate", t(state.acceptance_recorded ? "v.open" : "v.closed"), state.acceptance_recorded ? "good" : "warn"),
+    stat("s.unknown", String(state.unknown_outcomes), state.unknown_outcomes ? "bad" : "good"));
+
+  const alerts = [];
+  if (offline) alerts.push(el("div", { class: "alert" }, t("a.offline")));
+  if (!state.watch_loop_running) alerts.push(el("div", { class: "alert" }, t("a.nowatch")));
+  if (state.unknown_outcomes) alerts.push(el("div", { class: "alert" }, t("a.unknown", { n: String(state.unknown_outcomes) })));
+  if (state.paused) alerts.push(el("div", { class: "alert info" }, t("a.paused")));
+  if (!state.acceptance_recorded) alerts.push(el("div", { class: "alert info" }, t("a.gate")));
+  for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID"].includes(item.status))) {
+    alerts.push(el("div", { class: "alert" }, el("strong", null, t("a.ticket")), " ", el("span", { class: "mono" }, ticket.order), el("br"), ticket.warning || ticket.reason));
+  }
+  $("#alerts").replaceChildren(...alerts);
+
+  fill("#ticket-rows", "#ticket-empty", state.tickets.map((ticket) => {
+    const actions = el("div", { class: "rowactions" });
+    if (asking === ticket.ticket_id) {
+      actions.append(el("span", null, t("ask.confirm")), button(t("b.yes"), "go", () => command("ticket-confirm", { id: ticket.ticket_id })),
+        button(t("b.no"), "", () => { asking = null; render(); }));
+    } else {
+      if (ticket.status === "AWAITING_CONFIRMATION") actions.append(button(t("b.confirm"), "go", () => { asking = ticket.ticket_id; render(); }));
+      if (["AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED"].includes(ticket.status)) {
+        actions.append(button(t("b.withdraw"), "danger", () => command("ticket-cancel", { id: ticket.ticket_id })));
+      }
+    }
+    return el("tr", needsAttention(ticket) ? { class: "attention" } : null,
+      el("td", null, el("div", { class: "mono" }, ticket.order), el("div", { class: "fine" }, clock(ticket.created_at))),
+      el("td", null, el("strong", null, ticket.status), el("div", { class: "fine" }, ticket.warning || ticket.reason || "")), el("td", null, actions));
+  }));
+
+  fill("#proposal-rows", "#proposal-empty", state.proposals.map((proposal) => {
+    const actions = el("div", { class: "rowactions" });
+    if (proposal.status === "AWAITING_CONFIRMATION" || proposal.status === "PENDING_CONFIRMATION") {
+      if (asking === proposal.id) {
+        actions.append(el("span", null, t("ask.proposal")), button(t("b.yes"), "go", () => command("confirm", { id: proposal.id })),
+          button(t("b.no"), "", () => { asking = null; render(); }));
+      } else {
+        actions.append(button(t("b.queue"), "go", () => { asking = proposal.id; render(); }));
+      }
+    }
+    return el("tr", null, el("td", { class: "mono" }, clock(proposal.created_at)), el("td", null, el("strong", null, proposal.status)),
+      el("td", { class: "fine" }, proposal.reason || ""), el("td", null, actions));
+  }));
+
+  fill("#working-rows", "#working-empty", state.working_orders.map((order) => el("tr", _unknown(order.status) ? { class: "attention" } : null,
+    el("td", { class: "mono" }, `${order.side} ${order.quantity} ${order.symbol} @ ${order.price}`), el("td", null, el("strong", null, order.status)),
+    el("td", { class: "fine" }, order.origin))));
+
+  const limits = $("#limits-body");
+  if (!state.limits) {
+    limits.replaceChildren(el("p", { class: "empty" }, t("limits.none")));
+  } else {
+    const rows = ["strategy_id", "max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "stop_child"]
+      .map((name) => el("tr", null, el("th", { scope: "row" }, t("limits." + name)), el("td", { class: "mono" }, String(state.limits[name]))));
+    rows.push(el("tr", null, el("th", { scope: "row" }, t("limits.symbols")), el("td", { class: "mono" }, state.symbols.join(", "))));
+    limits.replaceChildren(el("table", null, el("tbody", null, ...rows)));
+  }
+  $("#ticket button[type=submit]").disabled = !state.limits;
+
+  const report = $("#report-body");
+  if (!state.report || !state.report.text) {
+    report.replaceChildren(el("p", { class: "empty" }, t("report.none")));
+  } else {
+    report.replaceChildren(el("p", { class: "fine" }, state.report.date + (state.report.final ? "" : " " + t("report.provisional"))),
+      el("pre", { class: "report" }, state.report.text));
+  }
+  $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
+    el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
+}
+function _unknown(status) {
+  return ["SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED"].includes(status);
+}
+
+function start() {
+  try {
+    const saved = localStorage.getItem("levyquant.uiLanguage");
+    if (saved === "zh" || saved === "en") language = saved;
+    const theme = localStorage.getItem("levyquant.uiTheme");
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  } catch (error) { /* storage unavailable */ }
+  $("#language").addEventListener("click", () => {
+    language = language === "zh" ? "en" : "zh";
+    try { localStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
+    applyLanguage();
+  });
+  $("#theme").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("levyquant.uiTheme", next); } catch (error) { /* not saved */ }
+  });
+  $('#ticket [name="order_type"]').addEventListener("input", showFields);
+  $("#ticket").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData($("#ticket")).entries());
+    const type = data.order_type;
+    const ticket = { symbol: data.symbol.trim().toUpperCase(), side: data.side, quantity: Number(data.quantity), order_type: type,
+                     max_notional: data.max_notional.trim() };
+    for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset"]) {
+      const label = $(`#ticket [name="${name}"]`).closest("label");
+      if (label.dataset.for.split(" ").includes(type) && data[name].trim() !== "") ticket[name] = data[name].trim();
+    }
+    command("ticket", { ticket });
+  });
+  showFields();
+  applyLanguage();
+  refresh();
+  setInterval(() => { if (asking === null) refresh(); }, REFRESH_MS);      // never redraw under a pending "are you sure"
+}
+start();

@@ -101,3 +101,36 @@ def test_days_to_expiry_counts_the_expiry_day_as_still_alive():
     assert SPY_CALL.days_to_expiry(date(2026, 11, 28)) == 2 and not SPY_CALL.is_expired(date(2026, 11, 30))
     assert SPY_CALL.days_to_expiry(date(2026, 11, 30)) == 0 and SPY_CALL.is_expired(date(2026, 12, 1))
     refused("INVALID_DATE", SPY_CALL.days_to_expiry, "2026-11-28")
+
+
+# ---- found by independent review -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("change", [{"index_option_type": "NORMAL"}, {"stock_type": "STOCK"},
+    {"code": "US.SPX261218C5000000", "stock_owner": "US.SPX", "strike_price": 5000, "strike_time": "2026-12-18"},
+    {"code": "US.XND261218C200000", "stock_owner": "US.XND", "strike_price": 200, "strike_time": "2026-12-18"}])
+def test_index_option_rows_are_refused_by_what_the_service_says_and_by_name(change):
+    refused("INDEX_OPTIONS_NOT_SUPPORTED", OptionContract.from_chain_row, {**REAL_ROW, **change})
+
+
+def test_nothing_is_assumed_about_a_missing_field_and_the_row_format_is_exact():
+    for missing in ("option_standard_type", "index_option_type", "stock_type"):
+        refused("INVALID_CHAIN_ROW", OptionContract.from_chain_row, {k: v for k, v in REAL_ROW.items() if k != missing})
+    for change in ({"stock_owner": "SPY"}, {"stock_owner": "HK.SPY"}, {"strike_time": "20261130"}, {"strike_time": date(2026, 11, 30)},
+                   {"lot_size": "100"}):
+        with pytest.raises(OrderError):
+            OptionContract.from_chain_row({**REAL_ROW, **change})
+
+
+@pytest.mark.parametrize("text", ["4_75", " 475 ", "475 ", "1e2", "\uff14\uff17\uff15", "+475", "475.", ".5", "475.0005", ""])
+def test_a_strike_must_be_plain_digits(text):
+    refused("INVALID_STRIKE", OptionContract, "SPY", date(2026, 11, 30), "CALL", text)
+
+
+def test_the_code_does_not_depend_on_the_decimal_context_in_force():
+    import decimal
+    contract = OptionContract("SPY", date(2026, 11, 30), "CALL", "1234.567")
+    with decimal.localcontext() as context:
+        context.prec = 6
+        assert contract.code == "US.SPY261130C1234567"
+        assert OptionContract.parse("US.SPY261130C1234567") == contract
+        assert OptionContract("SPY", date(2026, 11, 30), "CALL", Decimal("0.5")).code == "US.SPY261130C500"

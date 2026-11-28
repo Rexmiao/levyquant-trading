@@ -25,6 +25,9 @@ trading-system = "trading_system.cli:main"
 [tool.setuptools.packages.find]
 include = ["trading_system*"]
 
+[tool.setuptools.package-data]
+trading_system = ["ui_static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

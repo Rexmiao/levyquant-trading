@@ -30,7 +30,7 @@ def quotes(*prices, age=0):
 
 def test_the_demo_ships_the_repository_modules_byte_for_byte():
     manifest = json.loads((SPACE / "SOURCE.json").read_text(encoding="utf-8"))["sha256"]
-    assert set(manifest) == {"orders.py", "triggers.py", "policy.py"}
+    assert set(manifest) == {"orders.py", "options.py", "triggers.py", "policy.py"}
     for name, digest in manifest.items():
         source = (ROOT / "trading_system" / name).read_bytes()
         assert (SPACE / "trading_system" / name).read_bytes() == source, f"run scripts/build_space.py: {name} is out of date"

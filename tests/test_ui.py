@@ -1,0 +1,162 @@
+"""Offline-only: the local browser panel. It writes the journal like the ticket commands and never reaches a broker."""
+from http.client import HTTPConnection
+from http.server import HTTPServer
+import json
+from pathlib import Path
+import runpy
+import socket
+import threading
+
+import pytest
+
+from trading_system import ui
+from trading_system.policy import StrategyPolicy
+from trading_system.runtime import RuntimeConfig, TradingRuntime
+
+HELPERS = runpy.run_path(str(Path(__file__).with_name("test_cli_runtime_integration.py")))["HELPERS"]
+LIMITS = StrategyPolicy(strategy_id="rth_momentum6", max_quantity_per_order=5, max_notional_per_order="2000", max_working_orders=2,
+                        flatten_before_close=False)
+TICKET = {"symbol": "AMD", "side": "BUY", "quantity": 2, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"}
+TOKEN = "test-token-not-a-secret"
+
+
+def opener(tmp_path, *, mode="CONFIRM_BEFORE_SEND", policy=LIMITS):
+    """Create the journal as `watch` would, then return what the panel uses to open it for each request."""
+    first = RuntimeConfig(runtime_dir=tmp_path / "runtime", symbols=("NVDA",), automation_mode=mode,
+                          execution_environment="BROKER_PAPER", policy=policy)
+    with TradingRuntime(first, market_state=HELPERS["market_state"], next_capture_at=lambda now: now):
+        pass
+    quiet = ui.panel_config(first)
+    return lambda: TradingRuntime(quiet, market_state=HELPERS["market_state"], next_capture_at=lambda now: now)
+
+
+def test_the_panel_never_changes_mode_environment_or_account(tmp_path):
+    open_runtime = opener(tmp_path)
+    config = ui.panel_config(RuntimeConfig(runtime_dir=tmp_path / "runtime", automation_mode="AUTO_EXECUTE",
+                                           execution_environment="NONE", account_scope="other", paper_account_id="1"))
+    assert (config.automation_mode, config.execution_environment, config.account_scope, config.paper_account_id) == (None,) * 4
+    with open_runtime() as runtime:
+        before = runtime.policy()
+        state = ui.snapshot(runtime)
+    with TradingRuntime(config, market_state=HELPERS["market_state"], next_capture_at=lambda now: now) as runtime:
+        assert runtime.policy() == before                       # opened with other wishes, nothing moved
+    assert state["mode"] == "CONFIRM_BEFORE_SEND" and state["environment"] == "BROKER_PAPER" and state["live_supported"] is False
+
+
+def test_the_snapshot_shows_tickets_limits_and_warnings_but_no_account_details(tmp_path):
+    open_runtime = opener(tmp_path)
+    with open_runtime() as runtime:
+        recorded = ui.act(runtime, "ticket", {"ticket": TICKET})
+        assert recorded["status"] == "AWAITING_CONFIRMATION" and "BUY, 2, AMD, LIMIT" in recorded["order"]
+        confirmed = ui.act(runtime, "ticket-confirm", {"id": recorded["ticket_id"]})
+        assert confirmed["status"] == "PENDING_SEND" and "NO WATCH LOOP" in confirmed["warning"]
+        state = ui.snapshot(runtime)
+    assert state["watch_loop_running"] is False and state["paused"] is False and state["unknown_outcomes"] == 0
+    assert state["tickets"][0]["status"] == "PENDING_SEND" and "NO WATCH LOOP" in state["tickets"][0]["warning"]
+    assert state["limits"]["max_quantity_per_order"] == 5 and state["symbols"] == ["NVDA"] and state["working_orders"] == []
+    assert {event["kind"] for event in state["events"]} >= {"TICKET_RECORDED", "TICKET_STATUS"}
+    assert all(set(event) == {"at", "kind"} for event in state["events"])          # event payloads are not exposed
+    text = json.dumps(state)
+    assert "account_id" not in text and "9990001" not in text
+
+
+def test_every_action_is_journal_only_and_bad_requests_are_refused(tmp_path):
+    open_runtime = opener(tmp_path)
+    with open_runtime() as runtime:
+        assert runtime.paper_adapter is None and runtime.order_dispatcher is None        # the panel holds no route to a broker
+        ticket = ui.act(runtime, "ticket", {"ticket": TICKET})["ticket_id"]
+        assert ui.act(runtime, "ticket-cancel", {"id": ticket})["status"] == "CANCELLED"
+        assert ui.act(runtime, "pause", {})["status"] == "PAUSED" and ui.snapshot(runtime)["paused"] is True
+        assert ui.act(runtime, "resume", {})["status"] == "RESUMED"
+        # A strategy proposal is only queued for the watch loop; with none running it is refused, never sent from here.
+        assert ui.act(runtime, "confirm", {"id": "P-unknown"})["status"] == "FAILED"
+        for action, body, reason in (("ticket", {"ticket": {**TICKET, "leverage": 2}}, "UNKNOWN_TICKET_FIELD"), ("ticket", {"ticket": "x"}, "UNKNOWN_TICKET_FIELD"),
+                                     ("ticket-confirm", {"id": 5}, "INVALID_ID"), ("ticket-cancel", {}, "INVALID_ID"),
+                                     ("sell-everything", {}, "UNKNOWN_ACTION"), ("pause", [], "INVALID_REQUEST")):
+            assert ui.act(runtime, action, body) == {"status": "REJECTED", "reason": reason}
+        refused = ui.act(runtime, "ticket", {"ticket": {**TICKET, "quantity": 50, "max_notional": "9000"}})
+        assert refused["status"] == "REJECTED"
+    with opener(tmp_path / "nolimits", policy=None)() as runtime:
+        assert ui.snapshot(runtime)["limits"] is None and ui.act(runtime, "ticket", {"ticket": TICKET})["status"] == "REJECTED"
+
+
+# ---- over HTTP ------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def panel(tmp_path, monkeypatch):
+    for name in ("connect", "connect_ex"):                    # this test talks to its own server on 127.0.0.1 only
+        monkeypatch.undo()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = HTTPServer(("127.0.0.1", port), ui.make_handler(opener(tmp_path), TOKEN, port))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def call(method, path, *, body=None, token=TOKEN, host=None, origin=None, kind="application/json"):
+        connection = HTTPConnection("127.0.0.1", port, timeout=10)
+        headers = {"Host": host or f"127.0.0.1:{port}"}
+        if token is not None:
+            headers["X-Panel-Token"] = token
+        if origin is not None:
+            headers["Origin"] = origin
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = kind
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        raw = response.read()
+        connection.close()
+        return response.status, raw, dict(response.getheaders())
+
+    yield call, port
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_page_carries_the_token_and_the_state_needs_it(panel):
+    call, port = panel
+    status, page, headers = call("GET", "/", token=None)
+    assert status == 200 and TOKEN.encode() in page and b"__PANEL_TOKEN__" not in page
+    assert headers["X-Frame-Options"] == "DENY" and "default-src 'self'" in headers["Content-Security-Policy"]
+    assert "Access-Control-Allow-Origin" not in headers          # no other site may read anything
+    assert call("GET", "/app.js", token=None)[0] == 200 and call("GET", "/style.css", token=None)[0] == 200
+    assert call("GET", "/../cli.py", token=None)[0] == 404 and call("GET", "/api/state", token=None)[0] == 403
+    assert call("GET", "/api/state", token="wrong")[0] == 403
+    status, raw, _ = call("GET", "/api/state")
+    assert status == 200 and json.loads(raw)["mode"] == "CONFIRM_BEFORE_SEND"
+
+
+def test_requests_from_another_site_or_another_host_name_are_refused(panel):
+    call, port = panel
+    assert call("GET", "/", token=None, host="evil.example")[0] == 403                    # a name that merely resolves to 127.0.0.1
+    assert call("GET", "/api/state", host=f"evil.example:{port}")[0] == 403
+    assert call("POST", "/api/act/pause", body={}, origin="https://evil.example")[0] == 403
+    assert call("POST", "/api/act/pause", body={}, token=None)[0] == 403
+    assert call("POST", "/api/act/pause", body={}, kind="text/plain")[0] == 404            # a form post cannot be JSON
+    assert call("POST", "/api/act/ticket", body={"ticket": {"symbol": "A" * 20000}})[0] == 400
+    assert json.loads(call("GET", "/api/state")[1])["paused"] is False                     # none of it had any effect
+
+
+def test_a_ticket_can_be_recorded_confirmed_and_withdrawn_through_the_panel(panel):
+    call, port = panel
+    origin = f"http://127.0.0.1:{port}"
+    recorded = json.loads(call("POST", "/api/act/ticket", body={"ticket": TICKET}, origin=origin)[1])
+    assert recorded["status"] == "AWAITING_CONFIRMATION"
+    confirmed = json.loads(call("POST", "/api/act/ticket-confirm", body={"id": recorded["ticket_id"]}, origin=origin)[1])
+    assert confirmed["status"] == "PENDING_SEND"
+    withdrawn = json.loads(call("POST", "/api/act/ticket-cancel", body={"id": recorded["ticket_id"]})[1])
+    assert withdrawn["status"] == "CANCELLED"
+    state = json.loads(call("GET", "/api/state")[1])
+    assert state["tickets"][0]["status"] == "CANCELLED" and state["working_orders"] == []
+
+
+def test_the_panel_binds_to_this_computer_only_and_the_page_builds_no_markup_from_data():
+    source = Path(ui.__file__).read_text(encoding="utf-8")
+    assert 'HTTPServer(("127.0.0.1", port)' in source and "0.0.0.0" not in source.replace("# never 0.0.0.0", "")
+    script = (ui.STATIC / "app.js").read_text(encoding="utf-8")
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+        assert forbidden not in script, forbidden
+    with pytest.raises(ValueError):
+        ui.serve(lambda: None, port=80)

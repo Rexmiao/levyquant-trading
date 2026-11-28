@@ -27,6 +27,14 @@ import re
 from .orders import OrderError
 
 RIGHTS = ("CALL", "PUT")
+# Index and cash-settled roots. They settle in cash, can be European style and are not
+# simulated by the paper account according to the vendor's notes. Refused whatever the limits say.
+# The list cannot be complete, so it is a second line only: a contract used for an order must also
+# come from a chain row that the service itself marks as not an index option (``from_chain_row``).
+INDEX_ROOTS = frozenset({"SPX", "SPXW", "XSP", "VIX", "VIXW", "NDX", "NDXP", "XND", "NQX", "RUT", "RUTW", "MRUT", "DJX", "OEX",
+                         "XEO", "MXEA", "MXEF", "SPESG", "CBTX", "MBTX", "BKX", "SOX", "XAU", "HGX", "OSX", "UTY"})
+_STRIKE_TEXT = re.compile(r"[0-9]{1,7}(?:\.[0-9]{1,3})?\Z")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 STANDARD_MULTIPLIER = 100
 MAX_STRIKE = Decimal("1000000")
 _UNDERLYING = re.compile(r"[A-Z]{1,6}\Z")
@@ -43,11 +51,21 @@ def _strike(value):
     if isinstance(value, bool) or isinstance(value, float):
         # A float strike such as 0.1 is not exact; the caller must pass text, an int or a Decimal.
         _fail("INVALID_STRIKE")
-    try:
-        strike = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, ValueError):
+    if isinstance(value, str):
+        # Plain ASCII digits only: Decimal() itself would take "4_75", " 475 ", "1e2" and full-width digits.
+        if not _STRIKE_TEXT.fullmatch(value):
+            _fail("INVALID_STRIKE")
+        strike = Decimal(value)
+    elif type(value) is int:
+        strike = Decimal(value)
+    elif isinstance(value, Decimal):
+        strike = value
+    else:
         _fail("INVALID_STRIKE")
-    if not strike.is_finite() or not 0 < strike <= MAX_STRIKE or strike != strike.quantize(_THOUSANDTH):
+    if not strike.is_finite() or not 0 < strike <= MAX_STRIKE:
+        _fail("INVALID_STRIKE")
+    numerator, denominator = strike.as_integer_ratio()
+    if numerator * 1000 % denominator:          # exact, and independent of the decimal context in force
         _fail("INVALID_STRIKE")
     return strike
 
@@ -78,8 +96,24 @@ class OptionContract:
     @property
     def code(self):
         """The broker's code, for example ``US.SPY261130C475000``."""
-        thousandths = int(self.strike * 1000)
+        numerator, denominator = self.strike.as_integer_ratio()
+        thousandths = numerator * 1000 // denominator        # integers: no rounding by a decimal context
         return f"US.{self.underlying}{self.expiry:%y%m%d}{self.right[0]}{thousandths}"
+
+    @property
+    def symbol(self):
+        """The contract as this system stores it: the code without the market prefix."""
+        return self.code.removeprefix("US.")
+
+    @classmethod
+    def parse_symbol(cls, symbol):
+        """Inverse of ``symbol``. The text must be exactly what ``symbol`` would produce."""
+        if not isinstance(symbol, str) or symbol.startswith("US."):
+            _fail("INVALID_OPTION_CODE")
+        contract = cls.parse("US." + symbol)
+        if contract.symbol != symbol:
+            _fail("INVALID_OPTION_CODE")
+        return contract
 
     @classmethod
     def parse(cls, code):
@@ -91,7 +125,7 @@ class OptionContract:
             expiry = date(2000 + int(year), int(month), int(day))
         except ValueError:
             _fail("INVALID_OPTION_CODE")
-        return cls(underlying, expiry, "CALL" if right == "C" else "PUT", Decimal(thousandths) / 1000)
+        return cls(underlying, expiry, "CALL" if right == "C" else "PUT", Decimal((0, tuple(int(digit) for digit in thousandths), -3)))       # built from digits: exact in any decimal context
 
     @classmethod
     def from_chain_row(cls, row):
@@ -105,7 +139,10 @@ class OptionContract:
             _fail("INVALID_CHAIN_ROW")
         contract = cls.parse(row.get("code"))
         try:
-            stated = cls(str(row["stock_owner"]).removeprefix("US."), date.fromisoformat(str(row["strike_time"])),
+            owner, expiry = row["stock_owner"], row["strike_time"]
+            if not isinstance(owner, str) or not owner.startswith("US.") or not isinstance(expiry, str) or not _ISO_DATE.fullmatch(expiry):
+                raise ValueError
+            stated = cls(owner.removeprefix("US."), date.fromisoformat(expiry),
                          str(row["option_type"]), _strike(row["strike_price"] if not isinstance(row["strike_price"], float)
                                                            else repr(row["strike_price"])),
                          row["lot_size"])
@@ -115,8 +152,13 @@ class OptionContract:
             _fail("INVALID_CHAIN_ROW")
         if stated != contract:
             _fail("CHAIN_ROW_DISAGREES_WITH_ITS_CODE")
-        if row.get("option_standard_type", "STANDARD") != "STANDARD":
+        # Nothing is assumed about a field that is missing: an adjusted contract can keep a lot size of 100.
+        if "option_standard_type" not in row or "index_option_type" not in row or "stock_type" not in row:
+            _fail("INVALID_CHAIN_ROW")
+        if row["option_standard_type"] != "STANDARD":
             _fail("NON_STANDARD_CONTRACT")
+        if row["index_option_type"] != "N/A" or row["stock_type"] != "DRVT" or contract.underlying in INDEX_ROOTS:
+            _fail("INDEX_OPTIONS_NOT_SUPPORTED")
         return contract
 
     # ---- facts about the contract ------------------------------------------------------------------
