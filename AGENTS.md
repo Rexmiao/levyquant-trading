@@ -1,17 +1,20 @@
-# 项目操作约定
+# Project Operating Conventions
 
-本文件是给在本仓库工作的 AI 编程助手的公开约定。
+**English** · [简体中文](AGENTS.zh-CN.md)
 
-- 先读 `SPEC.md`。修改信号、数据、风控、执行、状态机或部署边界时同步更新规格，区分离线实现、真实服务验收与计划。
-- 本项目为独立 Trading System。Alpha Trading Lab 是作者另一个独立的研究项目，本仓库只把它当作只读参考，不导入它的代码；禁止修改其文件、环境、数据库或远端。冻结的参考规格不随本仓库发布；它与 `docs/REFERENCE_BASELINE.json`（来源和哈希记录，随仓库发布）都不随实现改写。
-- 仅美股模拟；LIVE 未实现。REST 后端的 `SERVER_PAPER_ONLY_SCOPE_VERIFIED=False` 是硬门槛，未取得官方零实盘授权契约和实际核验前不放开；不能用 CLI、环境变量、配置布尔值、应用名称或本地路径白名单代替服务端授权证明。
-- 官方命令行后端的下单门槛是本机验收记录：`paper-accept` 全部检查通过并确认测试单已撤销后才写入（Windows 下为 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`）。刚克隆的仓库默认关闭；该命令需由账户持有人本人对自己的模拟账户运行，助手不代为运行，不手写或伪造这份记录，也不增加能绕过它的开关。
-- **模拟盘的登录方式（照此做，不要改）：** 由使用者本人用 moomoo 官方命令行工具登录，在授权页取消"交易查询"和"交易执行"两项权限，不选择任何账户，只保留行情权限。这样的登录没有实盘读写能力，模拟账户的读取、限价下单和撤单都可用（2026-11 用官方命令行工具 v0.6.0 观察到的结果，不是券商的承诺，以后可能变化）。助手不替使用者登录，不读取令牌；发现登录带有交易权限或绑定了账户时停止，并请使用者重新登录。细节见 `docs/AUTH_RESEARCH.md` 开头。
-- 不选择实盘账户补齐模拟认证，不读取真实资产、持仓或订单，不启动默认宽 scope CLI，不寻找未知令牌。模拟列表若含实盘元信息，在输出和持久化前丢弃。
-- 使用本项目 `.venv`、`pyproject.toml` 与 `TRADING_*` 配置；活动 SQLite、凭据、原始行情、账户与订单账本放本机非同步绝对目录，不进入云同步目录或任何公开位置。不要将示例占位符改为真实身份信息。
-- 下单前持久化稳定 client_id；UNKNOWN 先对账，不自动重发。取消 ACK 不当终态，累计成交不可因撤单而删除。pause、停止、撤单、清仓分别执行，不隐式升级模式或接管手工持仓。
-- 离线假券商、SHADOW、HTTP 通信和 APP 虚拟资金不是券商成交证据。测试使用固定时钟与假 transport，避免无意访问券商或旧活动 runtime；结果写清能证明与不能证明的范围。
-- 源码、测试和文档公开；运行目录、账本、行情、限额文件、真实配置和凭据不进入仓库。推送所用的授权只覆盖本仓库，不扩大到全部仓库或组织。
-- Hugging Face Space 目前只是计划；首版推荐 Private、只读净化状态。执行器、SDK、凭据、活动 DB 和原始账户／订单响应不进入 HF；网页会话不能驱动交易，不开通未授权付费硬件。
-- 凭据 ACL 与 DPAPI 以实际交互桌面用户验证，不能把工具沙箱身份当作使用者本人；不输出密钥、账户号或完整敏感响应。
-- 未经使用者明确指令，不通过邮件、客服或聊天工具向第三方发送消息；需要对外询问时，只起草内容，由使用者本人发送。
+This file is the public set of conventions for AI coding assistants working in this repository.
+
+- Read `SPEC.md` first. When you change signals, data, risk control, execution, the state machine or deployment boundaries, update the spec in the same change, and distinguish offline implementation, acceptance against the real service, and plans.
+- This project is a standalone Trading System. Alpha Trading Lab is a separate, independent research project by the same author. This repository treats it only as a read-only reference and does not import its code; modifying its files, environment, database or remote is forbidden. The frozen reference spec is not published with this repository; neither it nor `docs/REFERENCE_BASELINE.json` (the record of sources and hashes, published with the repository) is rewritten to follow the implementation.
+- US stocks, paper only; LIVE is not implemented. In the REST backend, `SERVER_PAPER_ONLY_SCOPE_VERIFIED=False` is a hard gate. It is not opened until an official zero-live authorization contract has been obtained and an actual verification has been done. A CLI, an environment variable, a config boolean, an application name or a local path allowlist cannot stand in for server-side proof of authorization.
+- The order gate for the official command-line backend is a local acceptance record. It is written only after every `paper-accept` check passes and the test order is confirmed cancelled (on Windows: `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`). A freshly cloned repository has it closed by default. The command must be run by the account holder in person against their own paper account. The assistant does not run it on their behalf, does not hand-write or forge this record, and does not add any switch that can bypass it.
+- **How to log in for the paper account (do exactly this, do not change it):** the user logs in personally with the official moomoo command-line tool. On the authorization page they untick the two permissions "trade query" and "trade execution", select no account, and keep only the market data permission. A login like this has no live read or write capability, while reading the paper account, placing limit orders and cancelling orders all work (this is what was observed in 2026-11 with the official command-line tool v0.6.0; it is not a promise from the broker and may change later). The assistant does not log in for the user and does not read tokens. If it finds that a login carries trading permissions or is bound to an account, it stops and asks the user to log in again. Details are at the start of `docs/AUTH_RESEARCH.md`.
+- Do not select a live account to complete paper authentication, do not read real assets, positions or orders, do not start the default wide-scope CLI, and do not look for unknown tokens. If the paper account list contains live metadata, discard it before output and before persistence.
+- Use this project's `.venv`, `pyproject.toml` and `TRADING_*` configuration. The active SQLite database, credentials, raw market data, and the account and order ledgers go in an absolute local directory that is not synced; they do not enter a cloud-synced directory or any public location. Do not replace example placeholders with real identity information.
+- Persist a stable client_id before placing an order. For UNKNOWN, reconcile first and do not resend automatically. A cancel ACK is not treated as a terminal state, and cumulative fills must not be deleted because of a cancel. pause, stop, cancel orders and close out positions are each executed separately; none of them implicitly upgrades the mode or takes over manually opened positions.
+- The offline fake broker, SHADOW, HTTP communication and the virtual funds in the APP are not evidence of broker fills. Tests use a fixed clock and a fake transport, to avoid reaching the broker or an old active runtime by accident. Results state clearly what they prove and what they cannot prove.
+- Source code, tests and documentation are public. Runtime directories, ledgers, market data, limits files, real configuration and credentials do not enter the repository. The authorization used for pushing covers only this repository and is not widened to all repositories or to an organization.
+- The Hugging Face Space is only a plan for now. For the first version, Private with read-only sanitized state is recommended. The executor, the SDK, credentials, the active DB and raw account/order responses do not enter HF. A web session cannot drive trading, and paid hardware that has not been authorized is not enabled.
+- Credential ACLs and DPAPI are verified as the actual interactive desktop user. The tool sandbox identity must not be treated as the user in person. Do not output keys, account numbers or complete sensitive responses.
+- Without an explicit instruction from the user, do not send messages to third parties through email, customer support or chat tools. When an outside enquiry is needed, only draft the content; the user sends it personally.
+- Every public Markdown document exists in English and in Chinese: English is `NAME.md`, Chinese is `NAME.zh-CN.md`, and the line under the title links each to the other. When you change one, change the other in the same edit, keeping content and structure the same; links between documents point to the version in the same language. `tests/test_docs_bilingual.py` checks the pairs, the cross links and the language of links. The reader-visible brand is written as two words: Lévy Quant.

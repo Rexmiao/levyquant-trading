@@ -1,46 +1,48 @@
-# 独立仓库与 HF 展示部署边界
+# Deployment Boundary for the Standalone Repository and the HF Display
 
-当前状态（2026-11-28）：源码以 MIT 许可证公开在 GitHub 仓库 `levyquant-trading`（许可证全文见仓库根目录 `LICENSE`）。Hugging Face Space 仍只是计划，尚未创建，也没有开通付费硬件。订单引擎只在使用者自己的电脑上运行；公开仓库和将来的展示页面都不能改变任何账户的验收状态。
+**English** · [简体中文](DEPLOYMENT.zh-CN.md)
 
-历史记录（2026-11-27）：当时交付的只是本机独立工程，GitHub 仓库和 HF Space 都还没有创建，没有推送或发布；模拟认证和真实 paper 闭环当时尚未验收。之后的验收结果见 [VALIDATION.md](VALIDATION.md)。
+Current status (2026-11-28): the source code is public under the MIT license in the GitHub repository `levyquant-trading` (the full license text is in `LICENSE` at the repository root). The Hugging Face Space is still only a plan. It has not been created, and no paid hardware has been enabled. The order engine runs only on the user's own computer. The public repository and any future display page cannot change the acceptance status of any account.
+
+Historical note (2026-11-27): at that time, only a standalone local project was delivered. The GitHub repository and the HF Space had not been created, and nothing had been pushed or published. Paper authentication and the real paper loop had not yet been accepted at that time. For the later acceptance results, see [VALIDATION.md](VALIDATION.md).
 
 ## GitHub
 
-本项目使用独立的公开仓库 `levyquant-trading`，与作者另一个研究项目 Alpha Trading Lab 的仓库分开，不复用也不修改后者的远端。推送时不强推覆盖已有历史。
+This project uses a separate public repository, `levyquant-trading`. It is kept apart from the repository of Alpha Trading Lab, another research project by the author. It does not reuse or modify the remote of that project. Pushes do not force-overwrite existing history.
 
-公开的内容：
+What is public:
 
-- 源码、测试、规格和说明文档、依赖声明、`LICENSE`、脱敏示例。
-- 来源记录 `docs/REFERENCE_BASELINE.json`（参考文件的来源和哈希）。
+- Source code, tests, specifications and documentation, dependency declarations, `LICENSE`, and sanitized examples.
+- The provenance record `docs/REFERENCE_BASELINE.json` (the sources and hashes of the reference files).
 
-不公开的内容：
+What is not public:
 
-- `.venv`、运行目录、数据库和账本、订单日志。
-- 原始行情和未净化的报告。
-- 限额文件（`--policy` 使用的文件）和真实配置。
-- 凭据、账户信息。
-- 冻结的参考规格原文（只留在作者本机，仓库里只有上面的来源记录）。
+- `.venv`, runtime directories, databases and ledgers, and order logs.
+- Raw market data and unsanitized reports.
+- The limits file (the file used by `--policy`) and real configuration.
+- Credentials and account information.
+- The original text of the frozen reference specifications (kept only on the author's computer; the repository holds only the provenance record above).
 
-参考文件的来源和哈希保留在本项目文档中；运行测试不需要参考项目的 checkout。
+The sources and hashes of the reference files are kept in this project's documentation. Running the tests does not need a checkout of the reference project.
 
-每个使用者都要在自己的电脑上、对自己的模拟账户运行一次 `paper-accept`。只有全部检查通过并确认测试单已撤销，命令才会写入本机的验收记录（Windows 下为 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`）；没有这份记录，下单通道保持关闭。这份记录不随仓库发布，刚克隆的仓库默认关闭。
+Every user must run `paper-accept` once, on their own computer, against their own paper account. The command writes the local acceptance record (on Windows, `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`) only when all checks pass and the test order is confirmed as cancelled. Without this record, the order channel stays closed. This record is not published with the repository, so a freshly cloned repository is closed by default.
 
 ## Hugging Face Space
 
-Space 目前只是计划。订单引擎永远不在 Space 上运行。
+The Space is currently only a plan. The order engine never runs on the Space.
 
-首版建议 Private，仅展示净化后的策略信号、风险就绪状态和聚合模拟执行状态；与 Alpha Trading Lab 的研究 Space 相互独立。名称、可见性、读取方式和数据保留期在实际部署前确定。
+The first version is recommended to be Private. It shows only sanitized strategy signals, risk readiness status, and aggregated paper execution status. It is independent of the Alpha Trading Lab research Space. The name, visibility, read method and data retention period will be decided before the actual deployment.
 
-本机后台主动产生固定结构的净化只读快照。Space 不加载 `trading_system` 执行包、VeighNa、moomoo SDK、券商私钥或认证配置，不挂载活动 SQLite，不调用券商接口，不接受网页下单、撤单、确认或模式切换。访客、页面刷新和 HF 进程重启均不能影响执行。
+The local backend actively produces a sanitized read-only snapshot with a fixed structure. The Space does not load the `trading_system` execution package, VeighNa, the moomoo SDK, broker private keys or authentication configuration. It does not mount the active SQLite database. It does not call broker interfaces. It does not accept order placement, cancellation, confirmation or mode switching from the web page. Visitors, page refreshes and HF process restarts cannot affect execution.
 
-仅发布经批准的字段：策略版本、bar／观察时刻、公开信号、风险原因码和必要的聚合数量。真实账户标识、broker order ID、原始订单／成交／资产响应、资金金额、行情原始文件和可关联身份的 client_id 均不进入默认快照。若后续需要逐笔模拟展示，应先定义脱敏 ID、范围和保留策略，另行验收。
+Only approved fields are published: strategy version, bar / observation time, public signals, risk reason codes, and the necessary aggregated quantities. Real account identifiers, broker order IDs, raw order / fill / asset responses, cash amounts, raw market data files, and any client_id that can be linked to an identity do not enter the default snapshot. If a per-trade paper display is needed later, the sanitized IDs, the scope and the retention policy must be defined first, and accepted separately.
 
-HF 如需读取私有发布物，仅配置独立的最小只读凭据；它不能读取或获取券商凭据。发布失败明确显示不可用／过期，不转为教学数据；教学展示始终单独标记。
+If HF needs to read a private published artifact, only a separate, minimal, read-only credential is configured. It cannot read or obtain broker credentials. A publishing failure is shown clearly as unavailable / stale, and does not fall back to teaching data. Teaching displays are always labelled separately.
 
-## 部署前验收
+## Acceptance Before Deployment
 
-1. 独立本机工程可在没有 Alpha Trading Lab 路径和环境的情况下安装、运行离线测试与 doctor；参考工程文件未变。
-2. 已记录认证阻点或真实验收结果；页面如实显示当前状态（未配置时显示 NOT_CONFIGURED），不把假券商或 SHADOW 标为真实模拟成交。
-3. 对待上传清单检查敏感文件、字段和来源；运行数据不进入 Git 提交或镜像上下文。
-4. 确认推送目标是 `levyquant-trading`，推送使用的授权只覆盖这一个仓库；确认 HF 独立名称和 Private 可见性。
-5. 在免费配置范围部署后，以新会话验证只读、过期状态、数据隔离与日志脱敏；不安装执行任务或双开本机执行器。
+1. The standalone local project can be installed, and can run the offline tests and doctor, without the Alpha Trading Lab paths and environment. The reference project files are unchanged.
+2. The authentication blocker or the real acceptance result has been recorded. The page shows the current status truthfully (it shows NOT_CONFIGURED when not configured), and does not label a fake broker or SHADOW as real paper fills.
+3. Check the list of files to upload for sensitive files, fields and sources. Runtime data does not enter Git commits or the image build context.
+4. Confirm that the push target is `levyquant-trading`, and that the authorization used for the push covers only this one repository. Confirm the separate HF name and Private visibility.
+5. After deploying within the free tier, verify read-only behaviour, the stale status, data isolation and log sanitization in a new session. Do not install execution tasks, and do not run a second copy of the local executor.

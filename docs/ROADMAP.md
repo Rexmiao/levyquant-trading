@@ -1,134 +1,136 @@
-# 路线图：从模拟盘到自动化交易系统
+# Roadmap: from the paper account to an automated trading system
 
-2026-11-28 制定。依据：当日确定的目标、四个只读调研（券商订单能力、现有执行代码、相邻研究项目的策略清单、自然语言到交易动作的设计）以及此前的真实服务试探。本文是计划；每一项"已实现"都以 [SPEC.md](../SPEC.md) 和 [验证记录](VALIDATION.md) 为准。
+**English** · [简体中文](ROADMAP.zh-CN.md)
 
-## 目标
+Written on 2026-11-28. Basis: the goals set on that day, four read-only studies (broker order capabilities, the existing execution code, the strategy list of the neighbouring research project, and the design for going from natural language to trading actions), and the earlier probes of the real service. This document is a plan; every "implemented" item is governed by [SPEC.md](../SPEC.md) and the [validation record](VALIDATION.md).
 
-一套个人使用的量化交易系统，先在 moomoo 模拟盘上运行，赚钱之前不碰实盘：
+## Goals
 
-- 用自然语言或提示词描述交易思路，系统帮助理清，最后变成明确的交易动作。
-- 具备正常交易该有的订单功能：限价、市价、止损、止损限价、跟踪止损等。
-- 三种运行方式共用同一套策略和风控：只提醒、半自动（人确认后下单）、全自动。
-- 接入已有研究项目里的策略。
+A quantitative trading system for personal use. It runs on the moomoo paper account first, and does not touch live until it makes money:
 
-## 五层结构与现状
+- Describe a trading idea in natural language or a prompt. The system helps to make it clear, and in the end it becomes explicit trading actions.
+- Have the order functions that normal trading needs: limit, market, stop, stop-limit, trailing stop and so on.
+- Three run modes share the same strategies and risk controls: alert-only, confirm-before-send (a person confirms before the order is sent), and fully automatic.
+- Connect the strategies from the existing research project.
 
-| 层 | 作用 | 现状 |
+## Five layers and current state
+
+| Layer | Purpose | Current state |
 | --- | --- | --- |
-| 1. 券商连接 | 读账户、下单、撤单 | 只读路径和一张限价买单的受理、读回、撤销已对真实模拟盘通过；成交和卖出未在真实模拟盘验收 |
-| 2. 订单功能 | 各种订单类型 | 限价票据、止损、止损限价、跟踪止损、跟踪止损限价已接入运行器（离线验证）；市价、盘前盘后、括号单未开放 |
-| 3. 风控与账本 | 下单前检查、记账、重启对账 | 限额由使用者的限额文件给出；不给文件时仍是每单 1 股、1000 美元 |
-| 4. 策略与信号 | 机器出信号 | 只有一个五分钟动量规则 |
-| 5. 自然语言到动作 | 思路变成可执行计划 | 未开始 |
+| 1. Broker connection | Read the account, place orders, cancel orders | The read-only path and the acceptance, read-back and cancellation of one limit buy order have passed against the real paper account; fills and sells have not gone through acceptance on the real paper account |
+| 2. Order functions | The various order types | Limit tickets, stop, stop-limit, trailing stop and trailing stop-limit are connected to the runner (verified offline); market, pre-market and after-hours, and bracket orders are not open |
+| 3. Risk control and ledger | Pre-order checks, bookkeeping, reconciliation after restart | Limits are given by the user's limits file; without a file it is still 1 share and 1000 US dollars per order |
+| 4. Strategies and signals | The machine produces signals | Only one five-minute momentum rule |
+| 5. Natural language to actions | An idea becomes an executable plan | Not started |
 
-## 模拟盘能做什么
+## What the paper account can do
 
-moomoo 模拟盘的接口只原生支持两种订单：**限价单和市价单**，方向只有买和卖，时段是仅盘中或含盘前盘后，没有隔夜时段，也不能指定有效期。止损、止损限价、跟踪止损、条件单、括号单这些类型只存在于实盘接口，本项目不调用实盘接口。
+The moomoo paper account interface natively supports only two order types: **limit orders and market orders**. The sides are only buy and sell. The session is either regular hours only or including pre-market and after-hours. There is no overnight session, and a time in force cannot be specified. Stop, stop-limit, trailing stop, conditional and bracket order types exist only in the live interface, and this project does not call the live interface.
 
-所以这些类型在模拟盘上由本系统自己实现，称为**合成订单**：系统盯着行情，条件满足时再发一张原生的市价单或限价单。
+So on the paper account these types are implemented by this system itself, and are called **synthetic orders**: the system watches the market data and, when the condition is met, sends a native market order or limit order.
 
-| 订单类型 | 模拟盘上的实现 |
+| Order type | Implementation on the paper account |
 | --- | --- |
-| 限价 | 原生 |
-| 市价 | 原生（仅盘中） |
-| 止损 | 合成：触发后发市价单 |
-| 止损限价 | 合成：触发后发限价单 |
-| 跟踪止损（金额或百分比） | 合成：系统记录最高价或最低价，触发后发市价单 |
-| 跟踪止损限价 | 合成：触发后发限价单 |
+| Limit | Native |
+| Market | Native (regular hours only) |
+| Stop | Synthetic: sends a market order after the trigger |
+| Stop-limit | Synthetic: sends a limit order after the trigger |
+| Trailing stop (amount or percentage) | Synthetic: the system records the highest or lowest price and sends a market order after the trigger |
+| Trailing stop-limit | Synthetic: sends a limit order after the trigger |
 
-合成订单有一个必须清楚的限制：**它不挂在券商那里。** 本机程序没在运行、行情断了或报价超过 5 秒时，止损不会触发。系统会在确认文字里写明这一点，并在失去保护时报警。
+Synthetic orders have one limitation that must be clear: **they do not rest at the broker.** When the local program is not running, the market data is disconnected, or the quote is more than 5 seconds old, the stop does not trigger. The system states this in the confirmation text and raises an alarm when protection is lost.
 
-还有几件事文档没写清，需要以后用小额模拟单逐项验证：未成交的限价单是否当天收盘自动作废；卖出超过持仓是否会变成卖空；是否支持碎股；部分成交的单能否撤掉剩余部分。
+A few more things are not clearly written in the documentation and need to be verified later, one by one, with small paper orders: whether an unfilled limit order is automatically voided at the close of the same day; whether selling more than the position becomes a short sale; whether fractional shares are supported; whether the remaining part of a partially filled order can be cancelled.
 
-## 已有策略与接入顺序
+## Existing strategies and connection order
 
-相邻研究项目里有 11 组策略，全部是只做多、不加杠杆，回测按下一根 K 线开盘成交，没有一个用到止损或跟踪止损。也就是说，目标里列出的这些订单类型是新系统的功能，不是现有策略带来的要求；哪个策略用上止损，就算一个新版本，需要重新回测。
+The neighbouring research project has 11 groups of strategies. All of them are long-only and unleveraged, the backtests fill at the open of the next bar, and none of them uses a stop or a trailing stop. In other words, the order types listed in the goals are functions of the new system, not requirements that come from the existing strategies; any strategy that starts to use a stop counts as a new version and needs a new backtest.
 
-建议的接入顺序：
+Suggested connection order:
 
-1. 五分钟当日动量。已经在本系统的信号引擎里。
-2. 五分钟均线趋势、开盘区间突破。与第 1 项共用数据和下单方式。
-3. 三个五分钟支撑阻力规则。状态机最完整，但真实样本只有一只股票 9 天。
-4. 四个日线动量与趋势规则。需要日线任务和跨日账本。
-5. Beta 组合。月度调仓。
-6. 深度学习日频组合。目前没有可用模型。
+1. Five-minute intraday momentum. Already in this system's signal engine.
+2. Five-minute moving-average trend, opening range breakout. They share data and the order method with item 1.
+3. Three five-minute support and resistance rules. The state machine is the most complete, but the real sample is only one stock for 9 days.
+4. Four daily momentum and trend rules. They need a daily job and a cross-day ledger.
+5. Beta portfolios. Monthly rebalancing.
+6. Deep-learning daily-frequency portfolio. There is no usable model at present.
 
-盘前事件统计没有交易规则，期权结构研究被明确标为不可执行，这两项不接入。
+The pre-market event statistics have no trading rule, and the options structure research is explicitly marked as not executable. These two items are not connected.
 
-## 自然语言到交易动作
+## Natural language to trading actions
 
-原则：**模型不下单。** 模型只帮忙把思路整理成文字和一份结构化的计划；能执行的东西必须是经过代码校验、带版本和内容哈希的固定结构；风控全部在代码里；人确认的是代码根据计划生成的确定文字，不是模型的原话。
+Principle: **the model does not place orders.** The model only helps to organise the idea into text and a structured plan; anything that can be executed must be a fixed structure that has been validated by code and carries a version and a content hash; all risk control is in code; what the person confirms is the deterministic text that the code generates from the plan, not the model's own words.
 
-四层：
+Four layers:
 
-1. 计划文档。使用者说思路，模型追问缺的东西（数量、价格、止损、有效期），整理成可读的计划。模型不替使用者补默认值。
-2. 订单计划。结构化文件，由代码校验后才算数。
-3. 计划运行时。导入、确认、触发，全是代码。
-4. 现有的风控、先记账后下单、对账恢复。
+1. Plan document. The user states the idea, the model asks for what is missing (quantity, price, stop, time in force), and organises it into a readable plan. The model does not fill in default values for the user.
+2. Order plan. A structured file; it counts only after the code has validated it.
+3. Plan runtime. Import, confirmation, trigger: all code.
+4. The existing risk control, journal-before-send, and reconciliation and recovery.
 
-三种方式下的确认规则：只提醒时只记录"本应触发"；半自动时使用者确认整份计划，入场类触发还要当场再确认，事先授权过的保护性平仓可以直接执行；全自动只执行已批准的计划或已批准的策略版本。
+Confirmation rules in the three modes: in alert-only, only "would have triggered" is recorded; in confirm-before-send, the user confirms the whole plan, entry triggers must also be confirmed again on the spot, and protective closes that were authorised in advance can be executed directly; fully automatic executes only approved plans or approved strategy versions.
 
-## 分步实施
+## Step-by-step implementation
 
-每一步都能离线测试；在真实模拟盘上下单的步骤单独列出，都需由账户持有人本人在场操作。
+Every step can be tested offline; the steps that place orders on the real paper account are listed separately, and all of them must be operated by the account holder, present in person.
 
-| 步 | 内容 | 状态 |
+| Step | Content | Status |
 | --- | --- | --- |
-| A | 订单模型（六种类型）与触发判定 | **已完成，离线** |
-| B | 把执行适配器接到零实盘路径（官方 CLI 的买、卖、撤单） | **已完成并经审查**；已接入命令行和网关（见 B3） |
-| B2 | 收盘前撤单任务与每日报告接入运行器；网关接受新后端和多股 | **已完成并经审查，离线** |
-| B3 | 把适配器接入命令行（完成时下单门槛为关闭状态；门槛现为本机验收记录，见 G0）；跨日遗留订单的人工处置命令；排队确认；验收命令 | **已完成并经审查，离线** |
-| G0 | 账户持有人本人运行 `paper-accept`：一张不可成交的 1 股限价单，读回并撤销 | **真实服务通过**（2026-11-28，15 项检查全真，当时还没有本机记录这一机制）。此后门槛改为按电脑和账户各自验收：各项检查全部通过且测试单确认撤销时，`paper-accept` 写入本机记录（Windows 上是 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`）；新克隆的仓库默认关闭，每个使用者要在自己的模拟账户上运行一次。改动之后尚未重新运行 |
-| G1a | 行情改经官方 CLI 读取；用上一交易日的真实 K 线做只读核对 | **真实服务通过**（2026-11-28） |
-| G1b | 交易日盘中：再做一次只读行情核对，并让"只提醒"模式运行一段时间（不下单） | 待做，须在交易时段 |
-| C | 放开"一次一股限价买单"的写死限制，改为可配置的风控规则 | **已完成并经审查，离线**（`--policy` 限额文件）；具体数值由使用者在限额文件里给出 |
-| D | 人工下单票据：不经策略，直接提交一张经校验的订单 | **已完成并经审查，离线**（限价票据；市价和盘前盘后未开放） |
-| E | 合成订单的持久化与重启恢复 | **已完成并经审查，离线**（止损、止损限价、跟踪止损、跟踪止损限价；收盘前平仓未做） |
-| F | 订单计划的结构、校验和确认文字 | 待做，离线 |
-| G | 真实模拟盘：半自动方式确认一张限价单，核对受理、撤单 | 待做，需由账户持有人本人在场操作 |
-| H | 真实模拟盘：市价单、成交回报、部分成交、重启对账 | 待做，需由账户持有人本人在场操作 |
-| I | 真实行情下的合成止损与跟踪止损 | 待做，需由账户持有人本人在场操作 |
-| J | 接入更多策略；全自动方式 | G 到 I 通过之后 |
+| A | Order model (six types) and trigger evaluation | **Done, offline** |
+| B | Connect the execution adapter to the zero-live path (buy, sell and cancel of the official CLI) | **Done and reviewed**; connected to the command line and the gateway (see B3) |
+| B2 | Connect the pre-close cancel job and the daily report to the runner; the gateway accepts the new backend and multiple symbols | **Done and reviewed, offline** |
+| B3 | Connect the adapter to the command line (the order gate was closed when this was completed; the gate is now the local acceptance record, see G0); manual disposal command for orders left over across days; queued confirmation; acceptance command | **Done and reviewed, offline** |
+| G0 | The account holder runs `paper-accept` in person: one non-fillable 1-share limit order, read back and cancelled | **Passed on the real service** (2026-11-28, all 15 checks true; at that time the local record mechanism did not exist yet). After that the gate was changed to acceptance per computer and per account: when all checks pass and the cancellation of the test order is confirmed, `paper-accept` writes the local record (on Windows it is `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`); in a newly cloned repository the gate is closed by default, and each user must run it once on their own paper account. It has not been run again since the change |
+| G1a | Market data is now read through the official CLI; a read-only check with the real bars of the previous trading day | **Passed on the real service** (2026-11-28) |
+| G1b | During regular hours on a trading day: do one more read-only market data check, and let the "alert-only" mode run for a while (no orders) | To do, must be during trading hours |
+| C | Remove the hard-coded "one limit buy order of one share at a time" restriction and replace it with configurable risk rules | **Done and reviewed, offline** (`--policy` limits file); the concrete values are given by the user in the limits file |
+| D | Manual order ticket: submit one validated order directly, without going through a strategy | **Done and reviewed, offline** (limit tickets; market and pre-market and after-hours are not open) |
+| E | Persistence and restart recovery of synthetic orders | **Done and reviewed, offline** (stop, stop-limit, trailing stop, trailing stop-limit; flatten before close is not done) |
+| F | Structure, validation and confirmation text of the order plan | To do, offline |
+| G | Real paper account: confirm one limit order in confirm-before-send mode, check acceptance and cancellation | To do, must be operated by the account holder, present in person |
+| H | Real paper account: market orders, fill reports, partial fills, reconciliation after restart | To do, must be operated by the account holder, present in person |
+| I | Synthetic stop and trailing stop under real market data | To do, must be operated by the account holder, present in person |
+| J | Connect more strategies; fully automatic mode | After G to I pass |
 
-## 设计决定（2026-11-28）
+## Design decisions (2026-11-28)
 
-| 事项 | 设计决定 | 在程序里的体现 |
+| Item | Design decision | How it appears in the program |
 | --- | --- | --- |
-| 每单数量和金额上限 | 由使用者给出，按策略设定 | `StrategyPolicy` 里没有默认值，缺了就建不出来 |
-| 同时在途的订单数 | 按策略设定 | `max_working_orders` |
-| 日内策略收盘前是否平仓 | 取决于策略本身 | `flatten_before_close` |
-| 模拟账户里已有的手工持仓 | 继续不碰 | 系统不计入、不卖出、不出现在日报里 |
-| 订单有效期由系统管理 | 收盘前撤掉未成交的单，**每天要给使用者一个提醒** | `cancel_unfilled_before_close` 与 `daily_cancel_report`；没撤单的日子也出报告 |
-| 止损触发后发市价还是带保护的限价 | 按策略设定；**默认用带保护带的限价单**，让出 0.5%，成交极活跃的标的可单独设为市价单 | `stop_child` 默认 `PROTECTED_LIMIT`，`stop_protection_bps` 默认 50 |
-| 盘前盘后、卖空 | 作为策略的一部分 | `allow_extended_hours` 已有；卖空尚未实现，开启会被拒绝 |
-| 半自动确认时限 | 从 60 秒加到 120 秒 | `DISPATCH_WINDOW_SECONDS = 120`，已生效；全自动保持 60 秒 |
-| 模型协助放在哪里 | 待定，先比较两种做法的区别再定 | 未实现 |
+| Per-order quantity and amount caps | Given by the user, set per strategy | `StrategyPolicy` has no default values; without them it cannot be constructed |
+| Number of working orders at the same time | Set per strategy | `max_working_orders` |
+| Whether intraday strategies flatten before the close | Depends on the strategy itself | `flatten_before_close` |
+| Manual positions already in the paper account | Continue not to touch them | The system does not count them, does not sell them, and they do not appear in the daily report |
+| Order time in force is managed by the system | Cancel unfilled orders before the close, **and give the user a reminder every day** | `cancel_unfilled_before_close` and `daily_cancel_report`; a report is produced also on days with no cancellation |
+| After a stop triggers, send a market order or a protected limit | Set per strategy; **the default is a limit order with a protection band**, giving up 0.5%; very actively traded symbols can be set individually to a market order | `stop_child` defaults to `PROTECTED_LIMIT`, `stop_protection_bps` defaults to 50 |
+| Pre-market and after-hours, short selling | Part of the strategy | `allow_extended_hours` exists; short selling is not implemented yet, and enabling it is rejected |
+| Confirm-before-send confirmation time limit | Raised from 60 seconds to 120 seconds | `DISPATCH_WINDOW_SECONDS = 120`, in effect; fully automatic stays at 60 seconds |
+| Where model assistance is placed | Undecided; compare the differences between the two approaches first, then decide | Not implemented |
 
-这些设置由命令行的 `--policy <文件>` 读入，运行器已经使用其中的数量、金额、在途订单数、止损子单方式和收盘前撤单；`flatten_before_close=true`（收盘前平仓）还没有实现，开启时运行器拒绝启动。每日报告写在运行目录的 `reports\` 下；推送到本机之外的提醒方式（弹窗、邮件或其他）还没有做。
+These settings are read from `--policy <file>` on the command line. The runner already uses the quantity, the amount, the number of working orders, the stop child order method and the pre-close cancellation from it; `flatten_before_close=true` (flatten before close) is not implemented yet, and the runner refuses to start when it is enabled. The daily report is written under `reports\` in the runtime directory; reminder methods that push outside the local machine (pop-up, email or others) are not done yet.
 
-## 输出在哪里
+## Where the output is
 
-- **终端。** 每条命令把结果以 JSON 打印出来。
-- **运行目录**（`--runtime-dir`，应放在任何云同步文件夹之外，例如 `%LOCALAPPDATA%\TradingSystem\runtime`）：`journal.sqlite3` 是账本，记录信号、提案、订单意图、成交、票据和审计；`snapshots\` 是行情快照；`reports\close-日期.txt` 是每天收盘前的撤单报告。
-- **查询命令。** `status` 看模式、账户核对和在途订单；`tickets` 看订单票据。
-- **moomoo 客户端。** 经本系统发出的订单会出现在模拟账户的订单列表里。
+- **Terminal.** Every command prints its result as JSON.
+- **Runtime directory** (`--runtime-dir`, which should be placed outside any cloud-synced folder, for example `%LOCALAPPDATA%\TradingSystem\runtime`): `journal.sqlite3` is the journal, which records signals, proposals, order intents, fills, tickets and audit; `snapshots\` holds market data snapshots; `reports\close-<date>.txt` is the daily pre-close cancel report.
+- **Query commands.** `status` shows the mode, the account check and the working orders; `tickets` shows the order tickets.
+- **moomoo client.** Orders sent through this system appear in the order list of the paper account.
 
-## 最初列出的待定事项（留作记录）
+## Open items as first listed (kept as a record)
 
-以下是 2026-11-28 制定计划时的原始问题，其中的"现在"指当时的状态；结论见上面的"设计决定"。
+The following are the original questions from when the plan was written on 2026-11-28. "Now" in them means the state at that time; for the conclusions see "Design decisions" above.
 
-1. **数量和金额上限。** 现在写死每单 1 股、1000 美元。模拟盘阶段想放到多少，同时允许几张在途订单。
-2. **日内策略收盘前是否平仓。** 研究里的五分钟策略收盘前清仓；现有系统不会自动清仓，可能持仓过夜。
-3. **模拟账户里已有的手工持仓。** 系统现在一律不碰、不计入。继续这样，还是在 App 里重置模拟账户从干净状态开始。
-4. **订单有效期。** 券商回报里这一栏是空的。建议让系统自己管理：收盘前撤掉自己未成交的单，不依赖券商那一栏。这会改变现有规格里"收市不暗中撤单"的约定，需要作为设计决定明确定下来。
-5. **合成止损触发后的子单。** 按标准语义是市价单；更保守的做法是带保护带的限价单，滑点可控，但可能不成交。
-6. **盘前盘后和卖空。** 是否在模拟盘阶段就要。
-7. **半自动的确认时限。** 现在是 K 线结束后 60 秒，对人来说太短。
-8. **模型协助放在哪里。** 在系统之外起草计划文件，还是在系统内做一个调用模型接口的命令。后者涉及密钥和外发内容。
+1. **Quantity and amount caps.** Now hard-coded to 1 share and 1000 US dollars per order. How far to raise them in the paper account stage, and how many working orders to allow at the same time.
+2. **Whether intraday strategies flatten before the close.** The five-minute strategies in the research clear the position before the close; the existing system does not clear positions automatically and may hold a position overnight.
+3. **Manual positions already in the paper account.** The system now does not touch them and does not count them, without exception. Continue this way, or reset the paper account in the App and start from a clean state.
+4. **Order time in force.** This field is empty in the broker's reports. The suggestion is to let the system manage it itself: cancel its own unfilled orders before the close, and not depend on that broker field. This changes the convention in the existing specification of "no silent cancellation at the close", and it needs to be explicitly fixed as a design decision.
+5. **The child order after a synthetic stop triggers.** By standard semantics it is a market order; the more conservative approach is a limit order with a protection band, where slippage is controlled but the order may not fill.
+6. **Pre-market and after-hours, and short selling.** Whether they are needed already in the paper account stage.
+7. **Confirmation time limit for confirm-before-send.** Now it is 60 seconds after the bar ends, which is too short for a person.
+8. **Where model assistance is placed.** Draft the plan file outside the system, or build a command inside the system that calls a model interface. The latter involves keys and outbound content.
 
-## 不变的约束
+## Constraints that do not change
 
-- 不调用实盘接口，不绑定实盘账户；所用令牌带有交易权限时系统直接拒绝。
-- 先落账再下单；结果不明先对账，不自动重发。
-- 撤单受理不等于撤单完成；成交不因撤单而消失。
-- 离线测试、官方 CLI 试探和本系统在真实模拟盘上的验收，三者分开记录。
+- Do not call the live interface, do not bind a live account; when the token in use carries trading permission, the system refuses directly.
+- Write to the journal first, then place the order; when the result is unclear, reconcile first and do not resend automatically.
+- Acceptance of a cancel request does not mean the cancellation is complete; a fill does not disappear because of a cancellation.
+- Offline tests, probes of the official CLI, and this system's acceptance on the real paper account are recorded separately.

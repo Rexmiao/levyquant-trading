@@ -1,149 +1,151 @@
-# moomoo 模拟认证核验
+# moomoo paper authentication check
 
-首轮核验日期：2026-11-27（America/New_York）。首轮范围为匿名公开官方文档和 Alpha Trading Lab 源码只读检查，针对的是 REST／OAuth 路线；首轮没有登录、注册客户端、创建 AppKey、读取凭据、查询券商账户或提交订单。后面按日期分节的内容记录了之后通过官方 CLI 完成的真实登录、只读查询和一张模拟订单的试探，各节以自己的日期和说明为准。
+**English** · [简体中文](AUTH_RESEARCH.zh-CN.md)
 
-## 推荐做法：不授予任何实盘权限地使用模拟盘
+Date of the first-round check: 2026-11-27 (America/New_York). The first round covered anonymous public official documents and a read-only inspection of the Alpha Trading Lab source code. It was about the REST/OAuth route. The first round did not log in, register a client, create an AppKey, read credentials, query a broker account or submit an order. The dated sections further down record what was done later through the official CLI: a real login, read-only queries and a probe with one paper order. Each section is governed by its own date and notes.
 
-使用 moomoo 模拟账户的人可以直接照此操作，本项目的整条模拟通路都建立在它上面：
+## Recommended practice: use the paper account without granting any live permission
 
-1. 由本人用 moomoo 官方命令行工具登录（`moomoo auth login`）。
-2. 在授权页上**取消"交易查询"和"交易执行"两项权限**，只保留行情权限。
-3. **不选择任何账户。**
-4. 提交后用 `moomoo auth status` 核对：交易权限为否，没有绑定账户。
+Anyone who uses a moomoo paper account can follow these steps directly. The whole paper path of this project is built on them:
 
-这样得到的登录没有任何读取或操作实盘账户的能力，而模拟账户的读取、限价下单和撤单都可以使用（2026-11 用官方 CLI v0.6.0 实测；这是实测到的行为，没有官方书面承诺，以后可能变化）。本项目在每条命令之前核对登录状态，一旦发现带有交易权限或绑定了账户就停止。
+1. Log in yourself with the official moomoo command-line tool (`moomoo auth login`).
+2. On the authorization page, **untick the two permissions "trade query" and "trade execution"**. Keep only the quote permissions.
+3. **Do not select any account.**
+4. After you submit, check with `moomoo auth status`: trade permission is no, and no account is bound.
 
-## 结论（2026-11-27 首轮，REST／OAuth 路线）
+A login obtained this way has no ability to read or operate a live account. Reading the paper account, placing limit orders and cancelling orders all work (measured in 2026-11 with the official CLI v0.6.0; this is measured behaviour, there is no official written commitment, and it may change later). This project checks the login status before every command and stops as soon as it finds a trade permission or a bound account.
 
-本节只针对首轮核验和本项目自己的 REST／OAuth 路线。官方 CLI 路线之后的实测结果见上面的"推荐做法"和下面按日期分节的记录。
+## Conclusion (first round, 2026-11-27, REST/OAuth route)
 
-**REST／OAuth 路线的认证仍为 NOT_CONFIGURED。** 已能确认新 REST 提供美国模拟业务，但公开资料尚未证明使用者可在零实盘账户授权下完成该路线所需的认证。不能以程序只请求 `/sim-trade`、账户名称含 paper、AppKey 名称或本地 `authorization_confirmed=true` 代替券商服务端授权证明。
+This section is only about the first round and this project's own REST/OAuth route. For the later measured results on the official CLI route, see "Recommended practice" above and the dated records below.
 
-原项目记录的授权表单没有列出模拟账户、桌面 Host 只返回 REAL 元信息，是 2026-11-26 的历史观察；首轮没有进入登录会话复验。不能据此断言所有使用者都不存在独立模拟认证，也不能拿实盘账户填补模拟账户。
+**Authentication on the REST/OAuth route is still NOT_CONFIGURED.** It is confirmed that the new REST API offers a US paper service. But public material has not yet shown that the user can complete the authentication this route needs with zero live-account authorization. None of the following can stand in for proof of authorization on the broker's server side: the program only requesting `/sim-trade`, an account name containing paper, an AppKey name, or a local `authorization_confirmed=true`.
 
-## 首轮公开依据
+The original project recorded that the authorization form did not list a paper account and that the desktop Host returned only REAL metadata. These are historical observations from 2026-11-26. The first round did not enter a logged-in session to check them again. They cannot be used to claim that no user has a separate paper authentication, and a live account cannot be used to fill in for a paper account.
 
-下表"仍不能推出"一列指首轮只凭公开文档不能推出的结论；其中有些之后由实测补充，见后面各节。
+## Public evidence from the first round
 
-| 项目 | 已核实 | 仍不能推出 |
+The column "Still cannot be inferred" in the table below means conclusions that the first round could not infer from public documents alone. Some of them were later supplemented by measurement; see the later sections.
+
+| Item | Verified | Still cannot be inferred |
 | --- | --- | --- |
-| [REST 模拟账户列表](https://open.moomoo.com/zh-cn/api/sim-trade/account-list) | 账户来自当前登录用户；`account_id` 为字符串。US 正股、ETF、期权使用 `market_id=100`，个人训练账户 `account_type=1`，当前 `broker_id=0`。 | 授权表单的实盘 ID、旧 SDK 整数 ID 与此业务 ID 可以互换；无需交易权限即可调用。 |
-| [REST 认证](https://open.moomoo.com/zh-cn/api/overview/getting-started) | OAuth 实际 token 响应中的 `scope` 表示已授权限；查询使用 `trade:read`，交易写入使用 `trade:write`。公开示例还含 `accid:*` 或具体账户 scope。 | 注册 metadata 等于实际授权；不选实盘账户也能取得可用最小 scope；通用交易 scope 是 paper-only。 |
-| [更新日志](https://open.moomoo.com/zh-cn/changelog) | 2026-10-27 将模拟交易纳入交易读写权限；2026-11-09 对齐市场、字段和枚举。 | 行情凭据能够访问模拟交易；11 月参数对齐解决了独立认证绑定。 |
-| [MCP 认证](https://open.moomoo.com/zh-cn/mcp-docs/authentication) | OAuth 2.1；列出行情读写、交易读写四个通用 scope。 | MCP 存在单独 sim scope，或其 issuer 能直接套入固定 REST issuer 的实验客户端。 |
-| [旧 API 交易 QA](https://openapi.moomoo.com/moomoo-api-doc/en/qa/trade.html) | Q1：paper 无需交易解锁，无逐笔成交查询/推送及费用查询；Q16：旧美股模拟服务逐步停用，建议新 API。 | 安装 OpenD、更换 SDK 品牌或端口 TCP 连通即可取得使用者的 US paper 账户。 |
-| [REST 下单](https://open.moomoo.com/zh-cn/api/sim-trade/input-order) | 下单非幂等；支持 1=限价，`order_trade_time_type=1` 表示仅盘中。参数表没有 `time_in_force`。 | 本地 DAY 意图构成已发送的 DAY wire 保证；超时可直接重试 POST。 |
-| [REST 今日订单](https://open.moomoo.com/zh-cn/api/sim-trade/order-list) | `cum_qty`、`avg_fill_price` 和状态构成累计回报；`time_in_force` 可空，0=当日，1=GTC。 | 受理 ID 等于成交；撤单 ACK 等于撤单终态；缺期限字段可当 DAY。 |
+| [REST paper account list](https://open.moomoo.com/zh-cn/api/sim-trade/account-list) | Accounts come from the currently logged-in user; `account_id` is a string. US stocks, ETFs and options use `market_id=100`, the personal training account is `account_type=1`, and currently `broker_id=0`. | That the live ID on the authorization form, the old SDK integer ID and this business ID are interchangeable; that it can be called without trade permission. |
+| [REST authentication](https://open.moomoo.com/zh-cn/api/overview/getting-started) | The `scope` in the actual OAuth token response shows the granted permissions; queries use `trade:read`, trade writes use `trade:write`. Public examples also contain `accid:*` or a specific account scope. | That registration metadata equals the actual grant; that a usable minimal scope can be obtained without selecting a live account; that the general trade scope is paper-only. |
+| [Changelog](https://open.moomoo.com/zh-cn/changelog) | 2026-10-27: paper trading was brought under the trade read/write permissions; 2026-11-09: markets, fields and enums were aligned. | That quote credentials can access paper trading; that the November parameter alignment solved separate authentication binding. |
+| [MCP authentication](https://open.moomoo.com/zh-cn/mcp-docs/authentication) | OAuth 2.1; lists four general scopes: quote read/write and trade read/write. | That MCP has a separate sim scope, or that its issuer can be plugged directly into the experimental client with a fixed REST issuer. |
+| [Old API trading QA](https://openapi.moomoo.com/moomoo-api-doc/en/qa/trade.html) | Q1: paper needs no trade unlock, and has no per-fill query/push and no fee query; Q16: the old US paper service is being phased out, and the new API is recommended. | That installing OpenD, changing the SDK brand or having TCP connectivity on the port is enough to obtain the user's US paper account. |
+| [REST place order](https://open.moomoo.com/zh-cn/api/sim-trade/input-order) | Placing an order is not idempotent; 1=limit is supported, and `order_trade_time_type=1` means regular session only. The parameter table has no `time_in_force`. | That a local DAY intent is a guarantee that DAY was sent on the wire; that a POST can simply be retried after a timeout. |
+| [REST today's orders](https://open.moomoo.com/zh-cn/api/sim-trade/order-list) | `cum_qty`, `avg_fill_price` and the status form the cumulative report; `time_in_force` may be empty, 0=day, 1=GTC. | That an acceptance ID equals a fill; that a cancel ACK equals the final cancelled state; that a missing time-in-force field can be treated as DAY. |
 
-首轮使用的网页工具不能读取官方 `openapi.yaml`，本机匿名下载也因网络沙箱拒绝；没有把旧 schema 审计当成首轮重新下载成功。上表依据已实际读取的 HTML 官方页面及原项目明确标注的历史证据。
+The web tool used in the first round could not read the official `openapi.yaml`, and an anonymous download on this machine was also refused by the network sandbox. The old schema audit was not counted as a successful fresh download in the first round. The table above is based on the official HTML pages that were actually read and on historical evidence clearly marked as such in the original project.
 
-## 2026-11-27 接手复核
+## 2026-11-27 takeover re-check
 
-重新读取了入门／认证、模拟账户列表、今日订单和更新日志四个公开页面（未登录）。`/api/overview/authorization` 与 `/api/faq` 返回 404。新增或确认的事实：
+Four public pages were read again (not logged in): getting started/authentication, paper account list, today's orders and the changelog. `/api/overview/authorization` and `/api/faq` returned 404. New or confirmed facts:
 
-- 授权端点 `GET https://webapi.moomoo.com/oauth2/authorize/confirm` 的参数表只有 `client_id`、`code_challenge`、`code_challenge_method`、`redirect_uri`、`response_type`、`state`。`scope` 不在已公开的授权参数表里，权限由登录者在授权页勾选。本项目在授权 URL 和注册体中附带 `scope=trade:read` 仍属未验证的实验。
-- 注册与 token 示例含 `accid:*` 或 `accid:123456`，页面没有解释其含义。本项目继续拒绝任何含 `accid` 的实际 grant，因为它可能覆盖实盘账户。
-- 页面没有说明授权时如何选择账户、模拟账户能否被选择，也没有说明 AppKey 是否绑定账户。
-- 模拟账户列表 `GET /api/v1.0/sim-trade/accounts` 无 `trd_env` 字段，页面未写所需 scope；模拟身份只能由 `market_id`／`account_type`／`broker_id` 判断。
-- 今日订单 `GET /api/v1.0/sim-trade/{acc_id}/orders?market=100`，`time_in_force` 为 int 或 null（0＝当日，1＝GTC），`order_trade_time_type` 1＝仅盘中。错误也返回 HTTP 200 加非零 `ret_code`。
-- access token 2 小时，refresh token 默认 14 天且刷新不轮换；授权码 5 分钟、一次性。
-- 更新日志最新为 2026-11-18，没有关于独立模拟授权或 paper-only scope 的条目。
+- The parameter table of the authorization endpoint `GET https://webapi.moomoo.com/oauth2/authorize/confirm` has only `client_id`, `code_challenge`, `code_challenge_method`, `redirect_uri`, `response_type` and `state`. `scope` is not in the published authorization parameter table; the permissions are ticked by the person logging in on the authorization page. This project attaching `scope=trade:read` to the authorization URL and the registration body is still an unverified experiment.
+- The registration and token examples contain `accid:*` or `accid:123456`, and the page does not explain what they mean. This project continues to reject any actual grant that contains `accid`, because it may cover a live account.
+- The page does not say how an account is selected during authorization or whether a paper account can be selected, and it does not say whether an AppKey is bound to an account.
+- The paper account list `GET /api/v1.0/sim-trade/accounts` has no `trd_env` field, and the page does not state the required scope; paper identity can only be judged from `market_id`/`account_type`/`broker_id`.
+- Today's orders `GET /api/v1.0/sim-trade/{acc_id}/orders?market=100`: `time_in_force` is int or null (0 = day, 1 = GTC), and `order_trade_time_type` 1 = regular session only. Errors also return HTTP 200 with a non-zero `ret_code`.
+- The access token lasts 2 hours; the refresh token lasts 14 days by default and is not rotated on refresh; the authorization code lasts 5 minutes and is single-use.
+- The latest changelog entry is 2026-11-18, and there is no entry about separate paper authorization or a paper-only scope.
 
-结论不变：五项证据（见 `trading_system/auth_contract.py` 与 `auth-status`）官方均未给出，REST／OAuth 路线的认证与 DAY 门槛保持关闭。
+The conclusion does not change: the official side has given none of the five pieces of evidence (see `trading_system/auth_contract.py` and `auth-status`), and the authentication gate and the DAY gate of the REST/OAuth route stay closed.
 
-当时的代码增量（历史记录）：只读核心增加今日订单 GET；新增证据清单、双门槛只读发现入口和 `auth-status` 命令。这些只有离线测试，没有向券商发送任何请求。
+Code added at that time (historical note): the read-only core gained the today's orders GET; an evidence checklist, a read-only discovery entry point behind two gates, and the `auth-status` command were added. These have offline tests only, and no request was sent to the broker.
 
-## 2026-11-27 接入路线对比
+## 2026-11-27 comparison of access routes
 
-四个只读调研者分别查了公开文档、`openapi.yaml`、官方 GitHub 仓库和社区。做这张对比表时没有登录、安装、注册或运行任何东西。内容经摘要式抓取读取，逐字措辞需人工在浏览器复核。表中"是否可行"一列是当时的判断；官方 CLI 一行已按之后的实测补充。
+Four read-only researchers each looked at the public documents, `openapi.yaml`, the official GitHub repositories and the community. When this comparison table was made, nothing was logged in, installed, registered or run. The content was read through summarising fetches, and the exact wording needs a manual re-check in a browser. The "Is zero live authorization feasible" column in the table is the judgement at that time; the official CLI row has been supplemented with the later measurements.
 
-| 路线 | 做法 | 零实盘授权是否可行 | 实盘暴露 |
+| Route | How | Is zero live authorization feasible | Live exposure |
 | --- | --- | --- | --- |
-| 新 REST＋OAuth／AppKey | 本项目只读核心直接对接 `/api/v1.0/sim-trade/*`。 | 未知。 | 授权须用真实 moomoo 身份登录。若授权含实盘账户，同一 token 可读该账户；含 `trade:write` 时可对其下单。 |
-| 官方 `moomoo` CLI 与 Skill | `moomoo auth login` 后用 `moomoo sim ...`，调用同一套 `/sim-trade` 接口。做表时尚未安装；之后安装了 v0.6.0 并实测，见下文两节。 | 做表时未知，与上一行共用同一授权页。之后实测可行：取消两项交易权限、不选账户登录后，模拟读取、限价下单和撤单都成功（2026-11，CLI v0.6.0；实测观察，不是官方承诺，可能变化）。 | 同上；同一程序含实盘命令。每次 API 调用连同令牌上报 `ai-report.moomoo.com`，不可关闭。 |
-| 官方 MCP | `https://mcp.moomoo.com/mcp`，授权、令牌、注册端点都是 `webapi.moomoo.com` 的同一组。 | 未知，同一授权页。 | 同上；实盘与模拟工具并列。 |
-| 旧 OpenD＋SDK | 独立 OpenD 登录后用 `TrdEnv.SIMULATE`；本项目已有 `FutuPaperAdapter`。 | 不是零暴露，但模拟下单无需交易解锁。 | OpenD 登录即整个 moomoo 身份；`get_acc_list` 同时返回实盘行；不输入交易密码时实盘下单被拒，实盘查询很可能仍可用（文档未明说）。 |
+| New REST + OAuth/AppKey | This project's read-only core talks directly to `/api/v1.0/sim-trade/*`. | Unknown. | Authorization requires logging in with the real moomoo identity. If the authorization includes a live account, the same token can read that account; with `trade:write` it can place orders on it. |
+| Official `moomoo` CLI and Skill | After `moomoo auth login`, use `moomoo sim ...`, which calls the same set of `/sim-trade` endpoints. Not yet installed when the table was made; v0.6.0 was installed and measured later, see the two sections below. | Unknown when the table was made; it shares the same authorization page as the row above. Later measured as feasible: after logging in with the two trade permissions unticked and no account selected, paper reads, limit orders and cancels all succeeded (2026-11, CLI v0.6.0; a measured observation, not an official commitment, and it may change). | Same as above; the same program contains live commands. Every API call is reported, together with the token, to `ai-report.moomoo.com`, and this cannot be turned off. |
+| Official MCP | `https://mcp.moomoo.com/mcp`; the authorization, token and registration endpoints are all the same group on `webapi.moomoo.com`. | Unknown, same authorization page. | Same as above; live and paper tools sit side by side. |
+| Old OpenD + SDK | Log in to a standalone OpenD, then use `TrdEnv.SIMULATE`; this project already has `FutuPaperAdapter`. | Not zero exposure, but paper orders need no trade unlock. | An OpenD login is the whole moomoo identity; `get_acc_list` also returns live rows; without entering the trade password, live orders are rejected, and live queries very likely still work (the documents do not say so explicitly). |
 
-新确认的事实：
+Newly confirmed facts:
 
-- `openapi.yaml` 给每个模拟接口标了权限：只读 GET 为 `trade:read`，下单、改单、撤单为 `trade:write`。没有独立的模拟 scope。
-- `openapi.yaml` 把 `accid:*` 描述为访问所有已授权账户 ID；实盘账户列表 `GET /api/v1.0/accounts/authorized_trd_accs` 按 OAuth scope 过滤。
-- 模拟与实盘是两套路径和两套账户 ID。只构造 `/sim-trade/` 请求是本地防护，不是服务端权限边界。
-- 官方 CLI 的 `auth logout` 只删本地令牌；服务端失效要在控制台操作。CLI 文档没有缩小 scope 或限定账户的参数。`sim` 命令没有 `time_in_force` 参数，省略 `--account` 时默认取第一个模拟账户。
-- OpenD 更新日志：2026-03-26（10.2.6208）起可用 `TrdEnv.SIMULATE` 对美股保证金模拟账户下单；10.3.6308 起无券商账户也能登录。交易 QA Q16 说旧接口将逐步下线美股模拟，没有日期。原项目的"只返回 REAL"结果来自桌面 App 的 Host（11111／22222 端口），不是独立 OpenD。
-- 一个非官方仓库称模拟只读可用只读授权完成。未经核实，不作依据。
+- `openapi.yaml` marks a permission on every paper endpoint: read-only GETs are `trade:read`, and placing, modifying and cancelling orders are `trade:write`. There is no separate paper scope.
+- `openapi.yaml` describes `accid:*` as access to all authorized account IDs; the live account list `GET /api/v1.0/accounts/authorized_trd_accs` is filtered by OAuth scope.
+- Paper and live are two sets of paths and two sets of account IDs. Building only `/sim-trade/` requests is a local safeguard, not a server-side permission boundary.
+- The official CLI's `auth logout` only deletes the local token; server-side revocation has to be done in the console. The CLI documentation has no parameter to narrow the scope or restrict the account. The `sim` commands have no `time_in_force` parameter, and when `--account` is omitted they default to the first paper account.
+- OpenD changelog: from 2026-03-26 (10.2.6208), `TrdEnv.SIMULATE` can place orders on the US margin paper account; from 10.3.6308, login works even without a brokerage account. Trading QA Q16 says the old interface will gradually retire US paper trading, with no date. The original project's "returns only REAL" result came from the desktop App's Host (ports 11111/22222), not from a standalone OpenD.
+- One unofficial repository claims that paper read-only access can be done with a read-only authorization. This is not verified and is not used as evidence.
 
-做这张表时，仍然只有账户持有人本人在真实授权页上才能看到的事实：授权页是否列出模拟账户；交易权限能否在不选任何实盘账户时授予；实际 token 的 `scope` 是否带 `accid`。
+When this table was made, the following facts could still be seen only by the account holder in person on the real authorization page: whether the authorization page lists a paper account; whether trade permission can be granted without selecting any live account; and whether the `scope` of the actual token carries `accid`.
 
-### 账户持有人在授权页上的观察（2026-11-27，未提交）
+### The account holder's observations on the authorization page (2026-11-27, not submitted)
 
-账户持有人本人登录后查看了 OAuth 授权页（"Moomoo Web API 请求访问您的 Moomoo 账号"），没有点确认：
+The account holder logged in personally and looked at the OAuth authorization page ("Moomoo Web API requests access to your Moomoo account"), without clicking confirm:
 
-- "授权账户"下拉里没有模拟账户。这与 11 月 26 日的历史观察一致。
-- 行情查询、自选列表、交易查询、交易执行四项权限默认全部勾选，"全选"也是勾上的。
-- 非商业许可协议和美国券商免责声明的复选框默认勾选。
+- The "authorized account" drop-down contains no paper account. This matches the historical observation of November 26.
+- The four permissions quote query, watchlist, trade query and trade execution are all ticked by default, and "select all" is ticked too.
+- The checkboxes for the non-commercial licence agreement and the US broker disclaimer are ticked by default.
 
-尚未观察：取消交易权限后能否不选账户提交；只勾交易查询、不选账户时页面是否拒绝；各权限展开后的说明文字；发起这次授权的客户端是谁。账户尾号等标识不记入本文件。
+Not yet observed: whether the form can be submitted with no account selected after unticking the trade permissions; whether the page refuses when only trade query is ticked and no account is selected; the explanatory text shown when each permission is expanded; and which client started this authorization. Identifiers such as the last digits of the account number are not recorded in this file.
 
-### 真实服务零暴露试探（2026-11-27，官方 CLI，只读）
+### Zero-exposure probe against the real service (2026-11-27, official CLI, read-only)
 
-经账户持有人同意后安装了官方 `moomoo` CLI v0.6.0（安装脚本先经阅读，发布包签名与 SHA-256 校验通过）。登录和授权页操作由账户持有人本人完成；账户号、金额和令牌没有记入本文件。**这是通过官方 CLI 取得的真实服务结果，不是本项目代码的验收。**
+With the account holder's consent, the official `moomoo` CLI v0.6.0 was installed (the install script was read first, and the release package signature and SHA-256 check passed). The login and the actions on the authorization page were done by the account holder in person; account numbers, amounts and tokens were not recorded in this file. **This is a result from the real service obtained through the official CLI. It is not an acceptance of this project's code.**
 
-- CLI 发起的授权 URL 实际带有 `scope=quote:read quote:write trade:read trade:write accid:*`。CLI 默认请求最宽权限；实际授予由登录者在授权页勾选决定。
-- 登录时取消了交易查询和交易执行，没有选择任何账户。`auth status` 显示：行情权限为是，交易权限为否，实际 scope 为 `quote:read`、`quote:write`，没有账户。
-- 用这次登录得到的令牌，`sim account list` 成功。返回的模拟账户按市场区分：美股保证金模拟账户为 `market_id=100`、`account_type=1`，港股模拟账户为 `market_id=1`，美国期货模拟账户为 `market_id=11`。`account_id` 为纯数字字符串。CLI 输出里没有 `broker_id` 字段。
-- 对美股个人模拟账户，资金、持仓、今日订单三个只读查询也都成功。
+- The authorization URL started by the CLI actually carries `scope=quote:read quote:write trade:read trade:write accid:*`. The CLI requests the widest permissions by default; what is actually granted is decided by what the person logging in ticks on the authorization page.
+- During login, trade query and trade execution were unticked and no account was selected. `auth status` showed: quote permission yes, trade permission no, actual scope `quote:read`, `quote:write`, and no account.
+- With the token from this login, `sim account list` succeeded. The paper accounts returned are separated by market: the US margin paper account is `market_id=100`, `account_type=1`; the Hong Kong paper account is `market_id=1`; the US futures paper account is `market_id=11`. `account_id` is a string of digits only. The CLI output has no `broker_id` field.
+- For the US personal paper account, the three read-only queries for funds, positions and today's orders also all succeeded.
 
-需要跟进的观察：
+Observations that need follow-up:
 
-- 这样登录后，模拟只读接口可用（2026-11，CLI v0.6.0；实测观察，不是官方承诺，可能变化）。模拟下单见下一节。
-- 持仓行的字段为 `buy_avg_price`、`cost_price`、`cur_price`、`market`（值为 100）、`mv`、`profit`、`profit_ratio`、`pstn_id`、`qty`、`qty_avbl`、`stock_name`、`symbol`、`today_turnover`。行里没有 `pstn_type`，`market` 的值是 100。当时本项目只读核心已有的两种持仓解析都不匹配这个结构；之后 `trading_system/cli_paper_read.py` 已按这个结构解析（CLI 是否改写了字段尚待对照原始响应确认）。
-- 今日订单带有 `time_in_force` 和 `order_trade_time_type`，观察到的值是 `time_in_force=1`（GTC）、`order_trade_time_type=2`（含盘前盘后）、`market=2`、`status=4`。这些是账户里已有的订单，不是本系统提交的，不能证明 REST 下单的默认期限，但说明该字段对美股模拟账户有值。
-- 模拟账户里可能已有手工或 App 操作留下的持仓和当日订单。按规格本系统不接管这些持仓。
+- After logging in this way, the paper read-only endpoints work (2026-11, CLI v0.6.0; a measured observation, not an official commitment, and it may change). For paper orders, see the next section.
+- The fields of a position row are `buy_avg_price`, `cost_price`, `cur_price`, `market` (value 100), `mv`, `profit`, `profit_ratio`, `pstn_id`, `qty`, `qty_avbl`, `stock_name`, `symbol` and `today_turnover`. The row has no `pstn_type`, and the value of `market` is 100. At that time, neither of the two position parsers already in this project's read-only core matched this structure; later, `trading_system/cli_paper_read.py` was made to parse this structure (whether the CLI rewrites the fields still needs to be confirmed against the raw response).
+- Today's orders carry `time_in_force` and `order_trade_time_type`. The observed values are `time_in_force=1` (GTC), `order_trade_time_type=2` (including pre-market and after-hours), `market=2` and `status=4`. These are orders that already existed in the account, not orders submitted by this system. They cannot prove the default time in force of a REST order, but they show that this field has a value for the US paper account.
+- The paper account may already hold positions and same-day orders left by manual or App operations. By the specification, this system does not take over these positions.
 
-随后本项目自己的 `paper-discover`（`trading_system/cli_paper_read.py`）对真实服务运行通过，结果见 [验证记录](VALIDATION.md)。新增一条观察：今日订单里有一行 `time_in_force` 为空，印证了文档"部分情况下为 null"的说法，也说明空值不能当作当日有效。
+After that, this project's own `paper-discover` (`trading_system/cli_paper_read.py`) ran against the real service and passed; for the result see the [validation record](VALIDATION.md). One new observation: one row in today's orders had an empty `time_in_force`. This confirms the documentation's statement that it is "null in some cases", and it also shows that an empty value cannot be treated as a day order (valid for the day only).
 
-### 模拟下单权限试探（2026-11-28，官方 CLI，一张订单）
+### Paper order permission probe (2026-11-28, official CLI, one order)
 
-经账户持有人同意后，用同一次登录的令牌（只有行情权限、未绑定账户）做了一次性试探。脚本先经两个独立检查者审阅，只允许 `auth status` 和 `sim` 命令，并带防重复标记。**这是官方 CLI 的一次性试探，不是本系统适配器的下单验收，订单没有进入本系统账本。**
+With the account holder's consent, a one-off probe was made with the token from the same login (quote permission only, no account bound). The script was first reviewed by two independent checkers, allowed only `auth status` and `sim` commands, and carried an anti-repeat marker. **This is a one-off probe of the official CLI. It is not an order acceptance of this system's adapter, and the order did not enter this system's ledger.**
 
-- 下单：美股模拟账户，买入 1 股，限价 1 美元（远低于市价，不可能成交），`--session RTH`，备注为试探标记。CLI 返回成功和订单号。
-- 读回：今日订单多出一行，`status=2`（已提交），`side=1`，`order_type=1`，`qty=1`，`cum_qty=0`，`order_trade_time_type=1`（仅盘中），备注字段原样返回。当天是周六，订单仍被接受为已提交。
-- 撤单：返回成功；随后读回 `status=5`（已撤销），累计成交仍为 0。
+- Place order: US paper account, buy 1 share, limit 1 US dollar (far below the market price, cannot fill), `--session RTH`, with the probe marker as the remark. The CLI returned success and an order number.
+- Read back: today's orders gained one row, `status=2` (submitted), `side=1`, `order_type=1`, `qty=1`, `cum_qty=0`, `order_trade_time_type=1` (regular session only), and the remark field was returned unchanged. That day was a Saturday, and the order was still accepted as submitted.
+- Cancel: returned success; a later read-back showed `status=5` (cancelled), and the cumulative filled quantity was still 0.
 
-结论与新问题：
+Conclusions and new questions:
 
-- 取消两项交易权限、不选账户登录后，模拟下单和撤单都成功。这次试探的整条模拟链路没有用到任何实盘授权（2026-11，CLI v0.6.0；实测观察，不是官方承诺，可能变化）。
-- 该订单的 `time_in_force` 在下单后和撤单后都是 null，所以无法从回报证明它是当日有效；`openapi.yaml` 写的默认值是 0（当日），回报里没有给出这个值。按规格，缺少期限的回报不能当作 DAY，生产 DAY 门槛继续关闭。
-- 备注 `text` 能在今日订单中原样读回，可以作为本系统 client_id 的关联标记。
+- After logging in with the two trade permissions unticked and no account selected, both the paper order and the cancel succeeded. The whole paper chain of this probe used no live authorization at all (2026-11, CLI v0.6.0; a measured observation, not an official commitment, and it may change).
+- The `time_in_force` of this order was null both after placing and after cancelling, so the report cannot prove that it was a day order (valid for the day only); `openapi.yaml` says the default value is 0 (day), and the report did not give this value. By the specification, a report without a time in force cannot be treated as DAY, and the production DAY gate stays closed.
+- The remark `text` can be read back unchanged in today's orders, so it can serve as the correlation marker for this system's client_id.
 
-要核实实际有效期，除了问官方，还可以做一次经验验证：在交易日盘中下一张不可能成交的仅盘中限价单，不撤，次日开盘前查看它是被系统撤销还是仍然有效。这需由账户持有人本人决定。
+To verify the actual time in force, besides asking the official side, an empirical check is also possible: during the regular session of a trading day, place a regular-session-only limit order that cannot fill, do not cancel it, and before the next day's open look at whether the system has cancelled it or it is still valid. This must be decided by the account holder in person.
 
-对五项证据的影响（2026-11-28 当时的记录）：零实盘路径和服务端边界在只读层面已有实测支持（令牌根本没有交易权限和账户）；但这是实测而非官方书面契约，且当时本系统自己的写入路径未验证，所以 `auth_contract` 中五项状态和两道门槛都保持不变。
+Effect on the five pieces of evidence (as recorded on 2026-11-28): the zero-live path and the server-side boundary already have measured support at the read-only level (the token has no trade permission and no account at all); but this is measurement and not an official written contract, and at that time this system's own write path was not verified, so the five statuses in `auth_contract` and both gates all stayed unchanged.
 
-之后的状态：五项证据和 REST 路线的两道门槛至今仍未改变。官方 CLI 后端的下单路径已另行接入命令行和网关，它不走 REST 工厂，而由本机验收记录把关：`paper-accept` 命令在全部检查通过且测试订单确认已撤销后写入记录文件（Windows 上为 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`）。新克隆的仓库默认关闭，每个使用者要在自己的模拟账户上运行一次 `paper-accept`。结果见 [验证记录](VALIDATION.md)。
+Status since then: the five pieces of evidence and the two gates of the REST route have still not changed to this day. The order path of the official CLI backend has been wired separately into the command line and the gateway. It does not go through the REST factory; it is guarded by a local acceptance record instead: the `paper-accept` command writes the record file (on Windows, `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`) after all checks pass and the test order is confirmed cancelled. A newly cloned repository is closed by default, and every user must run `paper-accept` once on their own paper account. For the result see the [validation record](VALIDATION.md).
 
-可选的下一步（针对 REST／OAuth 路线），都需由账户持有人本人登录并决定，本项目没有执行其中任何一项：
+Optional next steps (for the REST/OAuth route). All of them require the account holder to log in and decide in person, and this project has not carried out any of them:
 
-1. 只看不批：打开授权页（或控制台 AppKey 表单），记下列出的权限和账户选项，然后取消。
-2. 问官方：向 moomoo 客服确认。
-3. 条件性后备：若必须绑定实盘账户，先明确账户、只读或读写，再决定是否接受。这会让 token 在技术上可读该实盘账户。
+1. Look without approving: open the authorization page (or the console AppKey form), note the permissions and account options listed, then cancel.
+2. Ask the official side: confirm with moomoo customer service.
+3. Conditional fallback: if a live account must be bound, first make clear which account and whether read-only or read/write, then decide whether to accept. This makes the token technically able to read that live account.
 
-## 原实现的缺口
+## Gaps in the original implementation
 
-1. `build_rest_paper_adapter` 在布尔确认和账户发现通过后能变为 READY，同时其 `auth_policy.upstream_paper_only_scope_verified` 仍为 false。独立系统必须先通过可追溯的授权门槛，再接只读发现；本地白名单仅是附加程序限制。
-2. `paper_oauth_read` 已有 PKCE、state、TTL、单次交换及 token scope 拒绝，但未激活，也未接浏览器/回调服务/私密 token 生命周期。它只支持 REST issuer，不是 MCP 实现；官方是否接受其最小 scope 请求仍未实测。
-3. 执行工厂依赖 quote provider，导致认证发现和行情就绪耦合。优先保留独立只读认证路径，认证发现不应依赖实时报价或启动运行账本。
-4. REST 发送前没有来自官方的 DAY 默认证明；原 `order_row` 还会丢弃返回的 `time_in_force` 和 `order_trade_time_type`，需要在独立系统保留并校验真实回报。查询返回 null 时不能靠本地常量弥补。首次真实模拟提交前单列验收。
-5. 原源码的签名、网关及假响应测试只证明程序行为；未知提交跨日恢复、真实账户权限、实时行情及券商成交仍需独立验收。
+1. `build_rest_paper_adapter` can become READY after the boolean confirmation and account discovery pass, while its `auth_policy.upstream_paper_only_scope_verified` is still false. The standalone system must first pass a traceable authorization gate and only then connect read-only discovery; the local allowlist is only an additional program restriction.
+2. `paper_oauth_read` already has PKCE, state, TTL, single-use exchange and token scope rejection, but it is not activated, and it is not connected to a browser/callback service/private token lifecycle. It supports only the REST issuer and is not an MCP implementation; whether the official side accepts its minimal scope request is still not measured.
+3. The execution factory depends on the quote provider, which couples authentication discovery to quote readiness. Prefer keeping a separate read-only authentication path; authentication discovery should not depend on real-time quotes or on starting the run ledger.
+4. Before a REST send there is no proof from the official side of a DAY default; the original `order_row` also drops the returned `time_in_force` and `order_trade_time_type`, so the standalone system needs to keep these fields and check the real report. When a query returns null, a local constant cannot make up for it. This is a separate acceptance item before the first real paper submission.
+5. The signature, gateway and fake-response tests of the original source only prove program behaviour; recovery of unknown submissions across days, real account permissions, real-time quotes and broker fills still need separate acceptance.
 
-## 继续顺序
+## Order of continuation
 
-本节针对 REST／OAuth 路线。独立系统现已在 `trading_system/rest_transport.py` 的工厂设置默认关闭的 `SERVER_PAPER_ONLY_SCOPE_VERIFIED=False` 硬门槛。工厂在读取配置、密钥、token 或请求网络前返回 NOT_CONFIGURED；CLI、配置布尔值、环境变量和本地路径白名单均不能解除。离线测试仅在明确的未来契约 fixture 中临时替换该常量，直接注入假 broker 的适配器测试继续可运行。这不改变实际认证未验收状态。
+This section is about the REST/OAuth route. The standalone system now has a hard gate in the factory of `trading_system/rest_transport.py`, `SERVER_PAPER_ONLY_SCOPE_VERIFIED=False`, which is closed by default. The factory returns NOT_CONFIGURED before it reads configuration, keys or tokens or makes any network request; the CLI, configuration booleans, environment variables and the local path allowlist cannot lift it. Offline tests replace this constant temporarily only inside an explicit future-contract fixture, and adapter tests that inject a fake broker directly continue to run. This does not change the fact that the actual authentication is not accepted.
 
-1. 取得官方对零实盘授权的正式操作路径或书面说明。先核对只读 `trade:read` 是否可不关联实盘账户；若只能关联实盘，明确关联授予哪些真实读写权限，保持未配置。
-2. 仅在获认可的模拟认证下执行显式只读账户发现。实际 token 必须明确只含 `trade:read`（最多加 `quote:read`），拒绝写权限及任何账户 scope；这仍需官方证明身份绑定不授予实盘权限，不能只检查 token 字符串。
-3. 从返回中精确绑定 US 个人 paper，隔离 namespace，再核验资金、持仓和今日订单。REAL 元信息在输出/落盘前丢弃，不读取其资产、持仓或订单。
-4. 认证验收后才分别处理新鲜报价、DAY/RTH、隔夜退出政策和单张单股限价额度；随后真实 paper 下单、撤单、累计成交和重启对账。
+1. Obtain the official formal procedure or a written statement for zero live authorization. First check whether read-only `trade:read` can be had without linking a live account; if it can only be linked to live, make clear which real read and write permissions the link grants, and stay not configured.
+2. Run explicit read-only account discovery only under an approved paper authentication. The actual token must clearly contain only `trade:read` (at most plus `quote:read`); reject write permission and any account scope. This still needs official proof that the identity binding grants no live permission; checking the token string alone is not enough.
+3. From the response, bind exactly the US personal paper account, isolate the namespace, then verify funds, positions and today's orders. REAL metadata is dropped before output or writing to disk, and its assets, positions or orders are not read.
+4. Only after authentication is accepted, handle separately fresh quotes, DAY/RTH, the overnight exit policy and the limits for a single one-share limit order; then real paper order placement, cancellation, cumulative fills and reconciliation after restart.
 
-仍有需要官方答复的问题没有解决，包括 `accid` scope 的含义、模拟接口所需的 scope，以及不带 `time_in_force` 时的默认期限；对应 `trading_system/auth_contract.py` 中仍缺官方证据的五项。
+There are still open questions that need an official answer, including the meaning of the `accid` scope, the scope the paper endpoints require, and the default time in force when `time_in_force` is not sent; they correspond to the five items in `trading_system/auth_contract.py` that still lack official evidence.

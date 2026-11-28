@@ -1,44 +1,45 @@
-# 实现与缺口审计
+# Implementation and Gap Audit
 
-本表写于 2026-11-27，是当时的审计记录；2026-11-28 之后的变化在各行内注明，并汇总在表后的"2026-11-28 更新"一节。
+**English** · [简体中文](GAP_ANALYSIS.zh-CN.md)
 
-Alpha Trading Lab 是作者另一个独立的研究项目。本项目只读参考它的提交 `06136b1f3c09ed7adceb70744b9777a37a55ac38`，不导入它的代码，也不把该工程的历史运行结果作为本项目验收。来源及逐文件哈希见 [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json)。
+This table was written on 2026-11-27 and is the audit record of that time. Changes after 2026-11-28 are noted inside each row and are summarised in the "2026-11-28 Update" section after the table.
 
-| 检查项 | 参考实现／发现的问题 | 独立项目处理 |
+Alpha Trading Lab is another, separate research project by the author. This project only reads its commit `06136b1f3c09ed7adceb70744b9777a37a55ac38` as a reference. It does not import its code, and it does not use the historical run results of that project as acceptance for this project. The source and the per-file hashes are in [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json).
+
+| Check item | Reference implementation / problem found | Handling in the independent project |
 | --- | --- | --- |
-| 独立性 | 执行模块依赖研究包内的五分钟校验；沿用 ALPHA 配置和默认行情密钥路径。 | 固定提取执行模块与纯内存校验；本地 `trading_system.replay`，独立 `.venv` 和 `TRADING_*` 配置，不回退读取其他项目凭据。 |
-| 模拟认证 | 工厂可能凭 `authorization_confirmed` 进入 READY，同时没有服务端 paper-only 证明。 | REST 后端加源码硬门槛（`SERVER_PAPER_ONLY_SCOPE_VERIFIED=False`），在配置、密钥和网络前拒绝；REST 后端当前仍为 `NOT_CONFIGURED`，没有配置项可以绕过。REST 的官方授权契约及实际权限仍待核验。2026-11-28 起，下单改走官方命令行后端，门槛是本机验收记录，见表后更新。 |
-| 只读账户发现 | 发现耦合在执行工厂内，依赖行情提供方；只读核心不含今日订单，且沿用参考项目的客户端名称。 | 新增 `auth_contract`：证据清单加工厂门槛的双门槛只读入口，不依赖行情或账本；只读核心增加今日订单 GET 并保留期限字段；客户端名称改为本项目。回调、令牌存储与登录 CLI 仍未实现。 |
-| 信号协议 | 内部组合 payload 缺少可独立交换的版本化逐股票消息。 | 增加不可变消息、确定性 decision_id、时效和数据／模型指纹；运行器保存并在执行前重新校验。 |
-| 风控 | 已有现金、权益、持仓归属、限价、RTH、UNKNOWN 与报价检查。 | 保留并增加协议校验；新单报价严格小于 5 秒、信号在 120 秒内（2026-11-28 由 60 秒改为 120 秒）。最多一股、每次采集一单、1000 美元，不接管手工仓；2026-11-28 起可用 `--policy` 限额文件设定其他上限，不提供该文件时仍是一股、1000 美元。 |
-| 撤单 | 适配器已有取消方法，运行器与 CLI 无明确操作入口。 | 增加 `cancel client_id`，核对持久身份和经济内容，经同一 MainEngine 路由；共用适配器锁。ACK、终态及成交分别处理。 |
-| REST DAY | 下单接口无 `time_in_force` 参数，查询期限字段未保留。 | 默认写入门槛关闭；保留返回期限。未知或 GTC 不删除成交，并持久阻止新单；实际 DAY 默认仍待券商证据。 |
-| 成交与恢复 | 已有累计数量／金额增量、UNKNOWN 与 SQLite 后 OMS 投射。 | 保留账本；修复仍需修订对账却报告 RECONCILED 的情况。增加撤单、重启与重复成交演示。 |
-| VeighNa 日志 | 引擎导入可先创建文件日志句柄，影响 Windows 临时目录清理。 | 在导入引擎前关闭框架文件和控制台日志，审计仍由运行器保存。 |
-| 模型／调仓 | 首策略仅为六根历史动量规则；正权重映射 0／1 股。 | 不称为 DL 预测或完整权重调仓；日频全量 M1、模型部署、持久 SHADOW、隔夜退出策略仍未完成。 |
-| 远端 | 原研究仓库和研究 Space 不属于独立执行项目。 | 2026-11-27 时仅建立新本地 Git。现在源码已以 MIT 许可证公开在独立的 GitHub 仓库 `levyquant-trading`；Private HF Space 仍是后续计划。 |
+| Independence | The execution module depends on the five-minute validation inside the research package; it reuses the ALPHA configuration and the default market-data key path. | The execution module and the pure in-memory validation are extracted and pinned; local `trading_system.replay`, a separate `.venv` and `TRADING_*` configuration, with no fallback to reading the credentials of other projects. |
+| Paper authentication | The factory may enter READY based on `authorization_confirmed`, while there is no server-side paper-only proof. | The REST backend gets a hard gate in source code (`SERVER_PAPER_ONLY_SCOPE_VERIFIED=False`), which refuses before configuration, keys and network; the REST backend is currently still `NOT_CONFIGURED`, and no configuration item can bypass this. The official authorization contract of REST and its actual permissions are still to be verified. From 2026-11-28, order placement goes through the official command-line backend instead, and the gate is a local acceptance record; see the update after the table. |
+| Read-only account discovery | Discovery is coupled inside the execution factory and depends on the market-data provider; the read-only core does not include today's orders, and it reuses the client name of the reference project. | New `auth_contract`: a read-only entry point with two gates, an evidence checklist plus the factory gate, which does not depend on market data or the ledger; the read-only core adds a GET for today's orders and keeps the time-in-force field; the client name is changed to this project. The callback, token storage and login CLI are still not implemented. |
+| Signal protocol | The internal portfolio payload lacks versioned per-stock messages that can be exchanged independently. | Adds immutable messages, a deterministic decision_id, freshness, and data / model fingerprints; the runner saves them and validates them again before execution. |
+| Risk control | Checks for cash, equity, position ownership, limit price, RTH, UNKNOWN and quotes already exist. | Kept, with protocol validation added; for a new order the quote must be strictly less than 5 seconds old and the signal within 120 seconds (changed from 60 seconds to 120 seconds on 2026-11-28). At most one share, one order per capture, 1000 US dollars, and manual positions are not taken over; from 2026-11-28 a `--policy` limits file can set other caps, and when that file is not provided the caps are still one share and 1000 US dollars. |
+| Order cancellation | The adapter already has a cancel method; the runner and the CLI have no explicit operation entry point. | Adds `cancel client_id`, which checks the persistent identity and the economic content and routes through the same MainEngine; it shares the adapter lock. ACK, final state and fills are handled separately. |
+| REST DAY | The order placement endpoint has no `time_in_force` parameter, and the time-in-force field in query results is not kept. | The write gate is closed by default; the returned time in force is kept. Unknown or GTC does not delete fills, and it persistently blocks new orders; the actual DAY default still waits for broker evidence. |
+| Fills and recovery | Cumulative quantity / amount deltas, UNKNOWN, and OMS projection after SQLite already exist. | The ledger is kept; fixes the case where RECONCILED was reported although the reconciliation still needed revision. Adds demos for cancellation, restart and duplicate fills. |
+| VeighNa logging | Importing the engine can create file log handles first, which affects cleanup of Windows temporary directories. | The framework file log and console log are turned off before the engine is imported; the audit is still saved by the runner. |
+| Model / rebalancing | The first strategy is only a momentum rule on six historical bars; a positive weight maps to 0 / 1 share. | It is not called a DL prediction or full weight rebalancing; the full daily M1, model deployment, persistent SHADOW, and the overnight exit policy are still not complete. |
+| Remote | The original research repository and the research Space do not belong to the independent execution project. | On 2026-11-27 only a new local Git repository was created. The source code is now public under the MIT license in the separate GitHub repository `levyquant-trading`; the Private HF Space is still a later plan. |
 
-## 2026-11-28 更新
+## 2026-11-28 Update
 
-- 下单通道：官方命令行后端的下单路径已接入命令行（`cli.py` 通过 `build_cli_paper_adapter` 构造适配器）和网关。
-- 下单门槛：不再是源码常量，而是一份本机验收记录。命令 `paper-accept` 在全部检查通过、并确认测试单已撤销后写入该记录，Windows 下为 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`。刚克隆的仓库默认关闭，每个使用者都要对自己的模拟账户运行一次 `paper-accept`。
-- 作者本机：`paper-accept` 于 2026-11-28 通过一次（15 项检查），那时还没有验收记录这一机制；改为记录文件之后尚未重跑。
-- 策略限额（`--policy` 文件）、订单票据以及合成止损／移动止损（`trading_system/desk.py`）已实现并接入运行时，目前只做过离线验证。
-- 当前离线测试：715 项通过。
-- 发布：源码、测试和文档公开；冻结的参考规格原文不随仓库发布，来源记录 [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json) 随仓库发布。
+- Order placement channel: the order placement path of the official command-line backend is now wired into the command line (`cli.py` builds the adapter through `build_cli_paper_adapter`) and the gateway.
+- Order placement gate: it is no longer a source-code constant but a local acceptance record. The command `paper-accept` writes this record after all checks pass and after it confirms that the test order has been cancelled; on Windows it is `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`. A freshly cloned repository is closed by default, and every user must run `paper-accept` once against their own paper account.
+- The author's machine: `paper-accept` passed once on 2026-11-28 (15 checks), when the acceptance record mechanism did not exist yet; it has not been re-run since the change to a record file.
+- Policy limits (the `--policy` file), order tickets, and synthetic stops / trailing stops (`trading_system/desk.py`) are implemented and wired into the runtime; so far they have only been verified offline.
+- Current offline tests: 791 passed.
+- Release: the source code, tests and documents are public; the original text of the frozen reference specifications is not published with the repository, and the source record [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json) is published with the repository.
 
-真实验收的前置顺序是：官方零实盘授权契约及实际 grant → US paper 身份 → 只读账户对账 → 新鲜行情与 DAY/RTH／退出政策 → 一股模拟委托、撤单终态和累计成交 → 重启／断线恢复。代码测试不能消除前置条件。
+The order of preconditions for real acceptance is: the official zero-live authorization contract and the actual grant → US paper identity → read-only account reconciliation → fresh market data and the DAY/RTH / exit policy → a one-share paper order, the final state of its cancellation, and cumulative fills → restart / disconnect recovery. Code tests cannot remove the preconditions.
 
-可复现检查：
+Reproducible checks:
 
 ```powershell
 & '.\.venv\Scripts\python.exe' -m trading_system doctor
 & '.\.venv\Scripts\python.exe' -m trading_system.demo
 & '.\.venv\Scripts\python.exe' -m pytest -q
-python scripts/verify_reference.py '<Alpha Trading Lab 的绝对路径>'
+python scripts/verify_reference.py '<absolute path of Alpha Trading Lab>'
 ```
 
-最后一条命令需要本机另有 Alpha Trading Lab 的 checkout；它只读比对哈希，没有该项目时可以跳过，不影响离线测试。
+The last command needs a separate checkout of Alpha Trading Lab on the local machine; it only reads and compares hashes, and it can be skipped when that project is not present, without affecting the offline tests.
 
-各轮结果见 [VALIDATION.md](VALIDATION.md)。凭据、账户、活动 SQLite 与完整券商响应不得放入上述文档。
-
+The results of each round are in [VALIDATION.md](VALIDATION.md). Credentials, accounts, the active SQLite and full broker responses must not be put into the documents above.

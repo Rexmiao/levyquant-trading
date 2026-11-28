@@ -1,5 +1,7 @@
 # moomoo OpenAPI REST reference notes
 
+**English** · [简体中文](MOOMOO_REST_API.zh-CN.md) (key points only; the full reference is in English)
+
 Compiled 2026-11-27 from the public official documentation (https://open.moomoo.com/zh-cn/api/overview/, the per-page `.md` sources, `openapi.yaml`, `llms.txt`) by four read-only readers. No login, no API call. These are notes, not the contract: re-check the official page before relying on a field. Probe results from the real service are in [AUTH_RESEARCH.md](AUTH_RESEARCH.md).
 
 A paper-only client in this project calls only `/api/v1.0/sim-trade/*`. The live-trading section exists to list what must never be called.

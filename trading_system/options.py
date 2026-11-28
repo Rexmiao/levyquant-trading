@@ -1,0 +1,151 @@
+"""US equity option contracts: what a contract is, and the broker's code for it.
+
+Pure logic. No broker call, no clock, no price.
+
+The code format was read from the real service on 2026-11-28 with the official
+CLI (``moomoo option chain US.SPY``):
+
+    US.SPY261130C475000  =  US.<underlying><YYMMDD><C|P><strike x 1000>
+
+with the strike part not zero padded, and each row carrying ``lot_size`` 100.
+One contract is therefore 100 shares, and a premium quoted at 2.50 costs
+250 USD per contract. Every amount in this system that involves an option must
+go through ``OptionContract.multiplier``; nothing may assume one unit is one
+share.
+
+Not known yet, and therefore not decided here: the price increments the paper
+account enforces for option premiums, and whether index options can be
+simulated at all. Only single-stock and ETF options are accepted.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
+import re
+
+from .orders import OrderError
+
+RIGHTS = ("CALL", "PUT")
+STANDARD_MULTIPLIER = 100
+MAX_STRIKE = Decimal("1000000")
+_UNDERLYING = re.compile(r"[A-Z]{1,6}\Z")
+_CODE = re.compile(r"US\.([A-Z]{1,6})([0-9]{2})([0-9]{2})([0-9]{2})([CP])([1-9][0-9]{0,9})\Z")
+_THOUSANDTH = Decimal("0.001")
+
+
+def _fail(code):
+    raise OrderError(code) from None
+
+
+def _strike(value):
+    """A strike as an exact decimal on the 0.001 grid the contract code can express."""
+    if isinstance(value, bool) or isinstance(value, float):
+        # A float strike such as 0.1 is not exact; the caller must pass text, an int or a Decimal.
+        _fail("INVALID_STRIKE")
+    try:
+        strike = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        _fail("INVALID_STRIKE")
+    if not strike.is_finite() or not 0 < strike <= MAX_STRIKE or strike != strike.quantize(_THOUSANDTH):
+        _fail("INVALID_STRIKE")
+    return strike
+
+
+@dataclass(frozen=True)
+class OptionContract:
+    underlying: str
+    expiry: date
+    right: str
+    strike: Decimal
+    multiplier: int = STANDARD_MULTIPLIER
+
+    def __post_init__(self):
+        if not isinstance(self.underlying, str) or not _UNDERLYING.fullmatch(self.underlying):
+            _fail("INVALID_UNDERLYING")
+        if type(self.expiry) is not date or not 2000 <= self.expiry.year <= 2099:
+            _fail("INVALID_EXPIRY")
+        if self.right not in RIGHTS:
+            _fail("INVALID_OPTION_RIGHT")
+        object.__setattr__(self, "strike", _strike(self.strike))
+        if type(self.multiplier) is not int or self.multiplier != STANDARD_MULTIPLIER:
+            # Adjusted contracts (after a split or a special dividend) deliver something other
+            # than 100 shares. They are refused until their handling is designed and measured.
+            _fail("NON_STANDARD_CONTRACT")
+
+    # ---- the broker's code -------------------------------------------------------------------------
+
+    @property
+    def code(self):
+        """The broker's code, for example ``US.SPY261130C475000``."""
+        thousandths = int(self.strike * 1000)
+        return f"US.{self.underlying}{self.expiry:%y%m%d}{self.right[0]}{thousandths}"
+
+    @classmethod
+    def parse(cls, code):
+        match = _CODE.fullmatch(code) if isinstance(code, str) else None
+        if match is None:
+            _fail("INVALID_OPTION_CODE")
+        underlying, year, month, day, right, thousandths = match.groups()
+        try:
+            expiry = date(2000 + int(year), int(month), int(day))
+        except ValueError:
+            _fail("INVALID_OPTION_CODE")
+        return cls(underlying, expiry, "CALL" if right == "C" else "PUT", Decimal(thousandths) / 1000)
+
+    @classmethod
+    def from_chain_row(cls, row):
+        """One row of ``moomoo option chain``, cross-checked against its own code.
+
+        The code and the descriptive fields must agree. A row that disagrees
+        with itself is refused: trading the wrong contract is worse than
+        trading none.
+        """
+        if not isinstance(row, dict):
+            _fail("INVALID_CHAIN_ROW")
+        contract = cls.parse(row.get("code"))
+        try:
+            stated = cls(str(row["stock_owner"]).removeprefix("US."), date.fromisoformat(str(row["strike_time"])),
+                         str(row["option_type"]), _strike(row["strike_price"] if not isinstance(row["strike_price"], float)
+                                                           else repr(row["strike_price"])),
+                         row["lot_size"])
+        except OrderError:
+            raise                                  # a specific reason, such as a non-standard lot size
+        except (KeyError, ValueError, TypeError):
+            _fail("INVALID_CHAIN_ROW")
+        if stated != contract:
+            _fail("CHAIN_ROW_DISAGREES_WITH_ITS_CODE")
+        if row.get("option_standard_type", "STANDARD") != "STANDARD":
+            _fail("NON_STANDARD_CONTRACT")
+        return contract
+
+    # ---- facts about the contract ------------------------------------------------------------------
+
+    def days_to_expiry(self, today):
+        """Calendar days until the expiry date; 0 on the day itself, negative afterwards."""
+        if type(today) is not date:
+            _fail("INVALID_DATE")
+        return (self.expiry - today).days
+
+    def is_expired(self, today):
+        return self.days_to_expiry(today) < 0
+
+    def premium_value(self, premium, contracts):
+        """What ``contracts`` contracts are worth at a per-share premium, in USD."""
+        if type(contracts) is not int or contracts <= 0:
+            _fail("INVALID_CONTRACT_COUNT")
+        if not isinstance(premium, Decimal) or not premium.is_finite() or premium < 0:
+            _fail("INVALID_PREMIUM")
+        return premium * self.multiplier * contracts
+
+    def intrinsic_value(self, underlying_price):
+        """Per-share value if exercised now; never negative."""
+        if not isinstance(underlying_price, Decimal) or not underlying_price.is_finite() or underlying_price <= 0:
+            _fail("INVALID_REFERENCE_PRICE")
+        difference = underlying_price - self.strike if self.right == "CALL" else self.strike - underlying_price
+        return max(difference, Decimal(0))
+
+    def describe(self):
+        """Fixed text for confirmations, for example ``SPY 2026-11-30 475 CALL (100 shares per contract)``."""
+        strike = format(self.strike.normalize(), "f")
+        return f"{self.underlying} {self.expiry.isoformat()} {strike} {self.right} ({self.multiplier} shares per contract)"
