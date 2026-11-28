@@ -161,6 +161,26 @@
   <p class="eyebrow" data-i18n="run.eyebrow">RUN IT YOURSELF</p>
   <h2 id="run-title" data-i18n="run.title">The order engine is never hosted. It runs where your account is: on your machine.</h2>
   <p class="lead" data-i18n="run.lead">The code, tests and documentation are public under the MIT license. Your account, ledger, market data and credentials stay on your computer.</p>
+  <div class="panel terminal" id="terminal">
+    <h3 data-i18n="term.title">The command line, in your browser</h3>
+    <p class="muted" data-i18n="term.lead">On your own computer the system is driven from a terminal. These are the same ticket commands with the same answers: the checks are the system's own code. What is different here: tickets live in this browser tab only, there is no broker and no account, and no watch loop runs, so nothing is ever sent.</p>
+    <div class="examples" role="group" aria-label="Example commands" data-i18n-label="aria.commands">
+      <button type="button" data-command="help">help</button>
+      <button type="button" data-command="ticket --symbol AMD --side BUY --quantity 100 --type LIMIT --limit-price 99.50 --max-notional 12000">ticket … LIMIT</button>
+      <button type="button" data-command="ticket --symbol AMD --side SELL --quantity 100 --type TRAILING_STOP --trail-type AMOUNT --trail-value 2 --max-notional 12000">ticket … TRAILING_STOP</button>
+      <button type="button" data-command="ticket --symbol NVDA --side BUY --quantity 5000 --type LIMIT --limit-price 99.50 --max-notional 600000">ticket … <span data-i18n="term.refused">refused</span></button>
+      <button type="button" data-command="tickets">tickets</button>
+      <button type="button" data-command="status">status</button>
+      <button type="button" data-command="clear">clear</button>
+    </div>
+    <div class="screen" id="term-screen" role="log" aria-live="polite" tabindex="0" aria-label="Terminal output" data-i18n-label="aria.screen"></div>
+    <form id="term-form" autocomplete="off">
+      <label class="prompt" for="term-input">PS&gt; trading-system</label>
+      <input id="term-input" type="text" spellcheck="false" autocapitalize="off" aria-label="Command" data-i18n-label="aria.command">
+      <button type="submit" class="go" data-i18n="term.run">Run</button>
+    </form>
+    <p class="fine" data-i18n="term.note">The limits used are the ones in "Your limits" in the demo above. Commands that need your own computer and paper account, such as watch, paper-accept or option-check, are named here but do not run in a browser.</p>
+  </div>
   <p class="actions">
     <a class="button primary" href="https://github.com/Rexmiao/levyquant-trading#set-up" target="_blank" rel="noopener noreferrer" data-i18n="run.setup">Set-up guide</a>
     <a class="button" href="https://github.com/Rexmiao/levyquant-trading/blob/main/docs/VALIDATION.md" target="_blank" rel="noopener noreferrer" data-i18n="run.validation">Validation record</a>
@@ -174,5 +194,6 @@
   <p data-i18n="foot.2">Software for learning and research, provided as is. Nothing here is investment advice.</p>
 </footer>
 <script src="app.js" defer></script>
+<script src="terminal.js" defer></script>
 </body>
 </html>

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 import json
 
 from trading_system.orders import OrderError, OrderSpec
@@ -34,10 +35,10 @@ def _policy(limits):
                           max_working_orders=limits["max_working_orders"], flatten_before_close=False)
 
 
-def _ticket(fields, policy, working_buy_orders):
+def _ticket(fields, policy, working_buy_orders, *, client_id="DEMO0001", strategy_symbols=()):
     if not isinstance(fields, dict) or not set(fields) <= set(TICKET_FIELDS):
         raise OrderError("UNKNOWN_TICKET_FIELD")
-    spec = OrderSpec(client_id="DEMO0001", origin="TICKET", **fields)
+    spec = OrderSpec(client_id=client_id, origin="TICKET", **fields)
     # The order desk's refusals that need neither the ledger nor the strategy's symbol
     # list, in the same order. One refusal is therefore absent here: the real desk
     # also refuses a BUY ticket for a symbol its strategy manages.
@@ -49,6 +50,8 @@ def _ticket(fields, policy, working_buy_orders):
         raise OrderError("STOP_NEEDS_PROTECTED_LIMIT_SETTING")
     if spec.quantity > policy.max_quantity_per_order:
         raise OrderError("QUANTITY_EXCEEDS_POLICY")
+    if spec.side == "BUY" and spec.symbol in strategy_symbols:
+        raise OrderError("SYMBOL_IS_MANAGED_BY_THE_STRATEGY")
     policy.check_order(spec, working_buy_orders=working_buy_orders)
     return spec
 
@@ -139,4 +142,117 @@ def simulate(payload):
             if problem and "child" not in row:
                 row["child_error"] = problem
             break
+    return json.dumps(result)
+
+
+# ---- the ticket commands, as the command line answers them -------------------------------------------
+
+STRATEGY_SYMBOLS = ("NVDA",)        # the command line's default --symbols: the strategy manages NVDA
+_WATCHING = "watching quotes; works only while the watch loop and its quotes run"
+_OPEN = ("AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED")
+
+
+class DemoDesk:
+    """The ticket commands with the real desk's answers, kept in this browser tab only.
+
+    The checks are the real ones. What is different, and said on the page:
+    nothing is stored outside the tab, and no watch loop exists here, so a
+    confirmed ticket is never sent and a confirmed stop never watches a quote.
+    The answers therefore always carry the real "NO WATCH LOOP IS RUNNING"
+    warning. tests/test_space_demo.py compares these answers with the real
+    desk's, field by field.
+    """
+
+    def __init__(self):
+        self.tickets, self.count = {}, 0
+
+    @staticmethod
+    def _public(ticket):
+        spec = ticket["spec"]
+        return {"ticket_id": spec.client_id, "status": ticket["status"], "reason": ticket["reason"], "order": spec.describe(),
+                "routing": spec.routing(), "created_at": ticket["created_at"], "child_order": None}
+
+    def _working_buys(self):
+        return sum(1 for ticket in self.tickets.values() if ticket["status"] in ("PENDING_SEND", "ARMED") and ticket["spec"].side == "BUY")
+
+    def submit(self, fields, limits):
+        try:
+            policy = _policy(limits)
+            self.count += 1
+            created = (START + timedelta(seconds=self.count)).isoformat().replace("+00:00", "Z")
+            digest = hashlib.sha256(json.dumps([fields, created], sort_keys=True, default=str).encode()).hexdigest()
+            spec = _ticket(fields, policy, self._working_buys(), client_id="T" + digest[:40], strategy_symbols=STRATEGY_SYMBOLS)
+        except OrderError as error:
+            return {"status": "REJECTED", "reason": error.code}
+        except (TypeError, ValueError, KeyError):
+            return {"status": "REJECTED", "reason": "INVALID_TICKET_FIELDS"}
+        self.tickets[spec.client_id] = {"spec": spec, "status": "AWAITING_CONFIRMATION", "created_at": created,
+                                        "reason": "recorded; confirm it to make it active"}
+        return self._public(self.tickets[spec.client_id])
+
+    def _find(self, ticket_id):
+        ticket = self.tickets.get(ticket_id) if isinstance(ticket_id, str) else None
+        if ticket is None:
+            # What the command line prints when the desk raises for an id that is not in the ledger.
+            raise LookupError("Unknown ticket.")
+        return ticket
+
+    def confirm(self, ticket_id, limits):
+        ticket = self._find(ticket_id)
+        if ticket["status"] != "AWAITING_CONFIRMATION":
+            return {**self._public(ticket), "confirmation": "REJECTED: this ticket is not awaiting confirmation"}
+        spec = ticket["spec"]
+        try:
+            _policy(limits).check_order(spec, working_buy_orders=self._working_buys())
+        except OrderError as error:
+            return {**self._public(ticket), "confirmation": "REJECTED: " + error.code}
+        if spec.is_trigger:
+            ticket.update(status="ARMED", reason=_WATCHING)
+            warning = "NO WATCH LOOP IS RUNNING: this stop is NOT protecting until `watch` runs"
+        else:
+            ticket.update(status="PENDING_SEND", reason="confirmed; the watch loop sends it")
+            warning = "NO WATCH LOOP IS RUNNING: this order is not sent unless `watch` starts within 120 seconds"
+        return {**self._public(ticket), "warning": warning}
+
+    def cancel(self, ticket_id):
+        ticket = self._find(ticket_id)
+        if ticket["status"] not in _OPEN:
+            return {**self._public(ticket), "cancellation": "REJECTED: nothing to withdraw; use cancel <id> for a sent order"}
+        ticket.update(status="CANCELLED", reason="withdrawn by the user before anything was sent")
+        return self._public(ticket)
+
+    def list(self):
+        rows = sorted(self.tickets.values(), key=lambda ticket: ticket["created_at"], reverse=True)[:20]
+        return [{**self._public(ticket), **({"warning": "NO WATCH LOOP IS RUNNING: this ticket is not being watched or sent"}
+                                            if ticket["status"] in ("PENDING_SEND", "ARMED", "TRIGGERED") else {})} for ticket in rows]
+
+
+DESK = DemoDesk()
+
+
+def desk(payload):
+    """One terminal command for the page: ticket, ticket-confirm, ticket-cancel, tickets or reset."""
+    global DESK
+    try:
+        request = json.loads(payload)
+        action = request.get("action")
+        if action == "ticket":
+            result = DESK.submit(request.get("ticket"), request["limits"])
+        elif action == "ticket-confirm":
+            result = DESK.confirm(request.get("id"), request["limits"])
+        elif action == "ticket-cancel":
+            result = DESK.cancel(request.get("id"))
+        elif action == "tickets":
+            result = {"status": "OK", "tickets": DESK.list()}
+        elif action == "reset":
+            DESK = DemoDesk()
+            result = {"status": "OK"}
+        else:
+            result = {"status": "FAILED", "error_type": "ValueError", "reason": "Unknown command."}
+    except LookupError as error:
+        result = {"status": "FAILED", "error_type": "BridgeError", "reason": str(error)}
+    except OrderError as error:
+        result = {"status": "REJECTED", "reason": error.code}
+    except (TypeError, ValueError, KeyError):
+        result = {"status": "REJECTED", "reason": "INVALID_TICKET_FIELDS"}
     return json.dumps(result)

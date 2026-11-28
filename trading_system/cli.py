@@ -54,6 +54,11 @@ def parser():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("ticket_id")
     commands.add_parser("tickets", help="List recent tickets and their state")
+    options = commands.add_parser("option-check", help="Read-only: the real option chain of one underlying and the bid and ask of the "
+                                                         "call nearest the money. No ledger entry, no account access, no order")
+    options.add_argument("--underlying", required=True, help="A stock or ETF symbol such as SPY; index options are refused")
+    options.add_argument("--days-from", type=int, default=7)
+    options.add_argument("--days-to", type=int, default=21)
     panel = commands.add_parser("ui", help="Local control panel in the browser, on 127.0.0.1 only. Same journal-only actions as "
                                            "the ticket commands; it never contacts a broker and never changes the mode")
     panel.add_argument("--port", type=int, default=8766)
@@ -112,6 +117,16 @@ def main(argv=None):
             value = supervised_acceptance(executable, symbol=args.symbol)
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] == "ACCEPTED" else 1
+    if args.command == "option-check":
+        from trading_system.cli_paper_read import configured_executable
+        from trading_system.option_marketdata import option_check
+        try:
+            value = option_check(configured_executable(args.paper_cli), underlying=args.underlying, days_from=args.days_from,
+                                 days_to=args.days_to)
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] in ("OPTION_DATA_READ", "CHAIN_READ_NO_CONTRACTS") else 1
     if args.command == "market-check":
         from datetime import datetime, timezone
         from trading_system.cli_marketdata import market_check
@@ -163,6 +178,10 @@ def main(argv=None):
                 import webbrowser
                 webbrowser.open(address)
         try:
+            from trading_system.runtime import resolve_runtime_dir
+            if not (resolve_runtime_dir(args.runtime_dir) / "journal.sqlite3").is_file():
+                # The panel never creates a ledger: a mistyped folder must not quietly become a new, empty system.
+                raise RuntimeError("There is no journal in this runtime folder. Run status or watch there first, then start the panel.")
             with runtime_type(quiet):            # fail now, with a clear message, if the runtime folder is not usable
                 pass
             value = serve(lambda: runtime_type(quiet), port=args.port, ready=ready)

@@ -17,7 +17,7 @@ a second way to give the commands that already exist, not a second order path:
 from __future__ import annotations
 
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import hmac
 import json
 from pathlib import Path
@@ -87,12 +87,17 @@ def _act(runtime, action, body):
         if action == "ticket-cancel":
             return runtime.desk.cancel(identifier)
         # A strategy proposal is only ever queued for the watch loop, which owns the account.
-        return runtime.request_confirmation(identifier)
+        return _without_policy(runtime.request_confirmation(identifier))
     if action == "pause":
-        return runtime.pause("paused from the local panel")
+        return _without_policy(runtime.pause("paused from the local panel"))
     if action == "resume":
-        return runtime.resume()
+        return _without_policy(runtime.resume())
     return {"status": "REJECTED", "reason": "UNKNOWN_ACTION"}
+
+
+def _without_policy(result):
+    """These answers carry the whole saved policy row, account scope included. The page needs none of it."""
+    return {key: value for key, value in result.items() if key != "policy"} if isinstance(result, dict) else result
 
 
 def make_handler(open_runtime, token, port):
@@ -101,6 +106,7 @@ def make_handler(open_runtime, token, port):
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "TradingSystemPanel"
+        timeout = 5                                # a connection that sends nothing, or less than it announced, is dropped
 
         def log_message(self, *_args):             # nothing is written to the console per request
             return
@@ -125,7 +131,8 @@ def make_handler(open_runtime, token, port):
         def _authorised(self):
             given = self.headers.get("X-Panel-Token", "")
             origin = self.headers.get("Origin")
-            return hmac.compare_digest(given, token) and (origin is None or origin in origins)
+            # Compared as bytes: text that is not ASCII must be refused, not raise.
+            return hmac.compare_digest(given.encode("utf-8", "replace"), token.encode("ascii")) and (origin is None or origin in origins)
 
         def _run(self, function):
             try:
@@ -163,7 +170,7 @@ def make_handler(open_runtime, token, port):
                 if not 0 <= length <= MAX_BODY:
                     raise ValueError
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError, OSError):
                 return self._send(400, {"status": "REJECTED", "reason": "INVALID_REQUEST"})
             action = path[len("/api/act/"):]
             return self._send(*self._run(lambda runtime: act(runtime, action, body)))
@@ -176,7 +183,9 @@ def serve(open_runtime, *, port=8766, token=None, ready=None):
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("The panel port must be between 1024 and 65535.")
     token = token or secrets.token_urlsafe(32)
-    server = HTTPServer(("127.0.0.1", port), make_handler(open_runtime, token, port))    # never 0.0.0.0
+    # One thread per request, so a stalled connection cannot freeze the panel. Each request opens its own ledger connection.
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(open_runtime, token, port))    # never 0.0.0.0
+    server.daemon_threads = True
     address = f"http://127.0.0.1:{port}/"
     if ready is not None:
         ready(address, server)

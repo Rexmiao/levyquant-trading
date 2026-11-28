@@ -89,7 +89,8 @@ def panel(tmp_path, monkeypatch):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = HTTPServer(("127.0.0.1", port), ui.make_handler(opener(tmp_path), TOKEN, port))
+    server = ui.ThreadingHTTPServer(("127.0.0.1", port), ui.make_handler(opener(tmp_path), TOKEN, port))
+    server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -160,3 +161,52 @@ def test_the_panel_binds_to_this_computer_only_and_the_page_builds_no_markup_fro
         assert forbidden not in script, forbidden
     with pytest.raises(ValueError):
         ui.serve(lambda: None, port=80)
+
+
+# ---- found by independent review ------------------------------------------------------------------------
+
+def test_a_silent_connection_does_not_freeze_the_panel(panel):
+    call, port = panel
+    idle = socket.create_connection(("127.0.0.1", port))          # connects and then says nothing
+    try:
+        assert call("GET", "/api/state")[0] == 200                # the panel still answers, and Pause would still work
+        assert json.loads(call("POST", "/api/act/pause", body={})[1])["status"] == "PAUSED"
+    finally:
+        idle.close()
+
+
+def test_malformed_requests_get_an_answer_instead_of_a_dropped_connection(panel):
+    call, port = panel
+    connection = HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.putrequest("GET", "/api/state", skip_host=True)
+    connection.putheader("Host", f"127.0.0.1:{port}")
+    connection.putheader("X-Panel-Token", "\u00e9".encode("latin-1"))      # not ASCII
+    connection.endheaders()
+    assert connection.getresponse().status == 403
+    connection.close()
+    connection = HTTPConnection("127.0.0.1", port, timeout=10)
+    body = b"[" * 15000                                             # nested far too deep for a JSON reader
+    connection.request("POST", "/api/act/pause", body=body, headers={"Host": f"127.0.0.1:{port}", "X-Panel-Token": TOKEN,
+                                                                      "Content-Type": "application/json"})
+    assert connection.getresponse().status == 400
+    connection.close()
+    assert json.loads(call("GET", "/api/state")[1])["paused"] is False
+
+
+def test_answers_to_pause_resume_and_proposal_confirmation_do_not_carry_the_saved_account(tmp_path):
+    first = RuntimeConfig(runtime_dir=tmp_path / "runtime", symbols=("NVDA",), automation_mode="CONFIRM_BEFORE_SEND",
+                          execution_environment="BROKER_PAPER", account_scope="acct-7781", policy=LIMITS)
+    with TradingRuntime(first, market_state=HELPERS["market_state"], next_capture_at=lambda now: now):
+        pass
+    with TradingRuntime(ui.panel_config(first), market_state=HELPERS["market_state"], next_capture_at=lambda now: now) as runtime:
+        for action in ("pause", "resume"):
+            answer = ui.act(runtime, action, {})
+            assert "policy" not in answer and "acct-7781" not in json.dumps(answer)
+        assert "acct-7781" not in json.dumps(ui.snapshot(runtime))
+
+
+def test_the_panel_command_refuses_a_folder_without_a_journal(tmp_path, capsys):
+    from trading_system import cli
+    assert cli.main(["--runtime-dir", str(tmp_path / "typo"), "ui", "--no-browser", "--port", "8799"]) == 1
+    assert "no journal" in json.loads(capsys.readouterr().out)["reason"]
+    assert not (tmp_path / "typo" / "journal.sqlite3").exists()      # and it did not create one

@@ -427,6 +427,9 @@ class OrderDesk:
                     policy.check_order(spec, working_buy_orders=max(0, working), near_close=bool(near_close))
                     if spec.quantity > min(policy.max_quantity_per_order, int(getattr(dispatcher, "max_shares", spec.quantity))):
                         raise OrderError("QUANTITY_EXCEEDS_POLICY")
+                    # The ticket may have been recorded by another process started with other --symbols.
+                    if spec.side == "BUY" and spec.origin != "TRIGGER" and spec.symbol in rt.symbols:
+                        raise OrderError("SYMBOL_IS_MANAGED_BY_THE_STRATEGY")
                     if Decimal(spec.limit_price) < Decimal("0.01"):
                         raise OrderError("LIMIT_PRICE_BELOW_GATEWAY_MINIMUM")
                     namespace = rt.bind_paper_adapter(adapter)

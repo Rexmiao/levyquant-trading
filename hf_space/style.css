@@ -131,3 +131,20 @@ footer p { margin: 4px 0; }
   .evidence th { width: 38%; }
   input, select { font-size: 16px; }      /* below 16px, iOS zooms the page on focus */
 }
+
+/* ---- the terminal ---- */
+.terminal { margin: 8px 0 24px; }
+.examples { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.examples button { padding: 6px 9px; font: 12.5px var(--mono); }
+.screen { background: var(--bg); border: 1px solid var(--control); border-radius: 4px; height: 340px; overflow: auto; padding: 12px;
+  font: 13px/1.55 var(--mono); }
+.screen .line { color: var(--accent); margin: 10px 0 4px; overflow-wrap: anywhere; }
+.screen .line:first-child { margin-top: 0; }
+.screen pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font: inherit; }
+.screen .hint { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; }
+.screen .hint button { padding: 4px 8px; font: 12px var(--mono); }
+.screen .said { color: var(--text-light); font-family: var(--sans); }
+#term-form { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+#term-form .prompt { flex-direction: row; font: 13px var(--mono); color: var(--accent); white-space: nowrap; }
+#term-form input { flex: 1; }
+@media (max-width: 820px) { #term-form { flex-wrap: wrap; } #term-form input { flex-basis: 100%; order: 2; } #term-form button { order: 3; } }

@@ -82,6 +82,16 @@ const ZH = {
   "run.eyebrow": "自己运行", "run.title": "下单引擎从不托管在网上。它运行在你的账户所在的地方：你自己的电脑。",
   "run.lead": "代码、测试和文档以 MIT 许可证公开。你的账户、账本、行情和凭据留在你自己的电脑上。",
   "run.setup": "安装指南", "run.validation": "验证记录", "run.hub": "Lévy Quant 主页",
+  "term.title": "命令行，就在浏览器里",
+  "term.lead": "在你自己的电脑上，这个系统是在终端里操作的。这里是同样的票据命令，回复也一样：校验用的是系统自己的代码。不同之处在于：票据只存在这个浏览器标签页里，没有券商、没有账户，也没有盯盘循环在运行，所以什么都不会发出。",
+  "term.refused": "被拒绝", "term.run": "运行",
+  "term.note": "使用的限额就是上面演示里“你的限额”那几项。需要你自己的电脑和模拟账户的命令，比如 watch、paper-accept、option-check，这里会说明，但不能在浏览器里运行。",
+  "aria.commands": "示例命令", "aria.screen": "终端输出", "aria.command": "命令",
+  "term.help": "可用的命令：\n  ticket --symbol AMD --side BUY --quantity 100 --type LIMIT --limit-price 99.50 --max-notional 12000\n      记录一张票据。此时什么都不发。\n  tickets                    列出票据\n  ticket-confirm <ticket_id>  确认一张票据\n  ticket-cancel <ticket_id>   撤回一张还没发出的票据\n  status                     查看状态\n  clear                      清屏\n订单类型：LIMIT、STOP、STOP_LIMIT、TRAILING_STOP、TRAILING_STOP_LIMIT。\n止损类用 --stop-price，跟踪止损用 --trail-type AMOUNT|PERCENT 和 --trail-value。\n按上方向键可以调出之前的命令。",
+  "term.local": "{command} 是真实的命令，但它需要你自己的电脑、券商的官方工具和你的模拟账户，不能在浏览器里运行。安装方法见下面的安装指南。",
+  "term.unknown": "没有 {command} 这条命令。输入 help 查看可用的命令。",
+  "term.loading": "正在加载订单逻辑（约 10 MB，只需一次），加载完会自动运行这条命令…",
+  "term.fill.confirm": "填入：确认这张票据", "term.fill.withdraw": "填入：撤回这张票据",
   "foot.1": "本项目与 moomoo、富途、VeighNa 项目没有关联，也未获其认可；这些名称归各自所有者所有。",
   "foot.2": "用于学习和研究的软件，按现状提供。本页的任何内容都不构成投资建议。",
   "prov": "演示加载的是本页构建时从仓库复制的这几个文件（可能落后于主分支）：",
@@ -116,6 +126,11 @@ const EN_EXTRA = {
   "act.HOLD": "Watching: quote usable, level not reached", "act.HOLD_STALE": "No usable quote (missing or 5+ seconds old): does not fire, level does not move",
   "act.HOLD_FUTURE": "Quote stamped ahead of the local clock: does not fire", "act.FIRE": "Level reached: fires, once only",
   "act.FIRE_CHILD_REJECTED": "Fired, but no child order could be built", "act.unprotected": "NOT protecting",
+  "term.help": "Commands:\n  ticket --symbol AMD --side BUY --quantity 100 --type LIMIT --limit-price 99.50 --max-notional 12000\n      Record a ticket. Nothing is sent.\n  tickets                    List tickets\n  ticket-confirm <ticket_id>  Confirm a ticket\n  ticket-cancel <ticket_id>   Withdraw a ticket that has not been sent\n  status                     Show the state\n  clear                      Clear the screen\nOrder types: LIMIT, STOP, STOP_LIMIT, TRAILING_STOP, TRAILING_STOP_LIMIT.\nStops take --stop-price; trailing stops take --trail-type AMOUNT|PERCENT and --trail-value.\nThe up arrow recalls earlier commands.",
+  "term.local": "{command} is a real command, but it needs your own computer, the broker's official tool and your paper account, so it cannot run in a browser. See the set-up guide below.",
+  "term.unknown": "There is no command {command}. Type help for the commands.",
+  "term.loading": "Loading the order logic (about 10 MB, once). This command runs as soon as it is there…",
+  "term.fill.confirm": "Fill in: confirm this ticket", "term.fill.withdraw": "Fill in: withdraw this ticket",
   "prov": "The demo loaded copies of these repository files, taken when this page was built (they may lag behind the main branch):",
   "prov.unverified": "The demo loaded its copies of the order modules; this time they could not be checked against the repository.",
 };
@@ -452,6 +467,7 @@ async function loadEngine() {
     engine = await Promise.race([loadFiles(), new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 60000))]);
     setEngineStatus("ready");
     refresh();
+    if (window.onEngineReady) window.onEngineReady();
   } catch (error) {
     engine = null;
     setEngineStatus("failed");

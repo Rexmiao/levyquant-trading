@@ -15,6 +15,10 @@ const ZH = {
   "col.order": "订单", "col.status": "状态", "col.action": "操作", "col.time": "时间", "col.reason": "原因", "col.source": "来源",
   "new.title": "新票据", "new.record": "记录这张票据",
   "new.note": "记录不会发出任何东西。票据随后出现在左侧列表里，等待你确认。",
+  "new.note.auto": "现在是全自动方式：记录即确认。点“是”之后，盯盘循环会发出这张订单，或开始盯这张止损。",
+  "new.note.alert": "现在是只提醒方式：票据只会被记录，不能确认，也不会发出。",
+  "ask.auto": "现在是全自动方式，记录这张票据就等于确认它：盯盘循环会把它发到模拟账户，或开始盯这张止损。确定吗？",
+  "ans.recorded.auto": "已记录并已确认（全自动方式）。这是程序生成的确切文字（原文为英文）：",
   "f.side": "方向", "f.quantity": "股数", "f.symbol": "代码", "f.type": "订单类型",
   "type.LIMIT": "限价", "type.STOP": "止损", "type.STOP_LIMIT": "止损限价", "type.TRAILING_STOP": "跟踪止损", "type.TRAILING_STOP_LIMIT": "跟踪止损限价",
   "f.limit": "限价（美元）", "f.stop": "止损价（美元）", "f.trailtype": "跟踪方式", "f.trailvalue": "跟踪距离",
@@ -63,13 +67,19 @@ const EN = {
   "a.gate": "No acceptance (paper-accept) has been recorded on this computer, so the order gate is closed.",
   "a.ticket": "A ticket needs attention:",
   "a.offline": "The panel cannot reach its local server, so what is shown may be out of date. Was it stopped in the terminal?",
-  "ans.recorded": "Recorded. This is the exact text the program generated:", "ans.rejected": "Refused:", "ans.done": "Done:", "ans.failed": "It did not work:",
+  "ans.recorded": "Recorded. This is the exact text the program generated:",
+  "ans.recorded.auto": "Recorded and confirmed (fully automatic mode). This is the exact text the program generated:",
+  "new.note.auto": "The mode is fully automatic: recording is confirming. After \"Yes\", the watch loop sends the order or starts watching the stop.",
+  "new.note.alert": "The mode is alert only: a ticket is only recorded. It cannot be confirmed and is never sent.",
+  "ask.auto": "The mode is fully automatic, so recording this ticket confirms it at once: the watch loop sends it to the paper account, or starts watching this stop. Confirm?", "ans.rejected": "Refused:", "ans.done": "Done:", "ans.failed": "It did not work:",
 };
 
 let language = "en";
 let state = null;
 let offline = false;
 let asking = null;                      // the id of the row showing "are you sure"
+let busy = false;                       // a command is on its way: a second click must not send it twice
+let pendingTicket = null;               // in fully automatic mode, a ticket waiting for "yes" before it is recorded
 const english = {};
 const $ = (selector) => document.querySelector(selector);
 
@@ -115,15 +125,23 @@ async function refresh() {
   render();
 }
 async function command(action, body) {
+  if (busy) return;
+  busy = true;
+  try { await send(action, body); } finally { busy = false; }
+}
+async function send(action, body) {
   const answer = $("#answer");
   let result;
   try { result = await api("/api/act/" + action, body || {}); } catch (error) { result = { status: "FAILED", reason: String(error) }; }
   asking = null;
+  pendingTicket = null;
   const refused = result.status === "REJECTED" || result.status === "FAILED" || result.confirmation || result.cancellation
     || result.status === "CONFIRMATION_REJECTED";
   const detail = result.confirmation || result.cancellation || result.reason || result.status || "";
   if (action === "ticket" && !refused) {
-    answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t("ans.recorded")), el("div", { class: "ordertext" }, result.order || "")));
+    const automatic = result.status === "PENDING_SEND" || result.status === "ARMED";
+    answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t(automatic ? "ans.recorded.auto" : "ans.recorded")),
+      el("div", { class: "ordertext" }, result.order || ""), result.warning ? el("p", null, result.warning) : ""));
     $("#ticket").reset();
     showFields();
   } else {
@@ -172,6 +190,10 @@ function fill(body, empty, rows) {
 }
 
 function render() {
+  // A pending "are you sure" belongs to one row; when that row is gone or no longer confirmable, so is the question.
+  if (asking && state && !state.tickets.some((ticket) => ticket.ticket_id === asking && ticket.status === "AWAITING_CONFIRMATION")
+      && !state.proposals.some((proposal) => proposal.id === asking)) asking = null;
+  if (state) $("#new-note").textContent = t(state.mode === "AUTO_EXECUTE" ? "new.note.auto" : state.mode === "ALERT_ONLY" ? "new.note.alert" : "new.note");
   if (!state) {
     $("#alerts").replaceChildren(offline ? el("div", { class: "alert" }, t("a.offline")) : "");
     return;
@@ -283,11 +305,19 @@ function start() {
       const label = $(`#ticket [name="${name}"]`).closest("label");
       if (label.dataset.for.split(" ").includes(type) && data[name].trim() !== "") ticket[name] = data[name].trim();
     }
+    if (state && state.mode === "AUTO_EXECUTE") {
+      // In fully automatic mode recording IS confirming: ask first, exactly as for the Confirm button.
+      pendingTicket = ticket;
+      $("#answer").replaceChildren(el("div", { class: "verdict-no" }, el("p", null, t("ask.auto")),
+        el("div", { class: "rowactions" }, button(t("b.yes"), "go", () => command("ticket", { ticket: pendingTicket })),
+          button(t("b.no"), "", () => { pendingTicket = null; $("#answer").replaceChildren(); }))));
+      return;
+    }
     command("ticket", { ticket });
   });
   showFields();
   applyLanguage();
   refresh();
-  setInterval(() => { if (asking === null) refresh(); }, REFRESH_MS);      // never redraw under a pending "are you sure"
+  setInterval(refresh, REFRESH_MS);       // also while a question is open: what the page shows must never go stale
 }
 start();

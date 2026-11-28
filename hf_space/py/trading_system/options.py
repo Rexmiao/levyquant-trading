@@ -137,6 +137,14 @@ class OptionContract:
         """
         if not isinstance(row, dict):
             _fail("INVALID_CHAIN_ROW")
+        # A row the service itself marks as non-standard is set aside before its code is read:
+        # an adjusted contract may carry a code that does not fit the standard pattern at all.
+        kind = row.get("option_standard_type")
+        if isinstance(kind, str) and kind != "STANDARD":
+            _fail("NON_STANDARD_CONTRACT")
+        lot = row.get("lot_size")
+        if type(lot) is not int or lot <= 0:
+            _fail("INVALID_CHAIN_ROW")              # a missing or malformed lot size is bad data, not an adjusted contract
         contract = cls.parse(row.get("code"))
         try:
             owner, expiry = row["stock_owner"], row["strike_time"]
@@ -144,8 +152,7 @@ class OptionContract:
                 raise ValueError
             stated = cls(owner.removeprefix("US."), date.fromisoformat(expiry),
                          str(row["option_type"]), _strike(row["strike_price"] if not isinstance(row["strike_price"], float)
-                                                           else repr(row["strike_price"])),
-                         row["lot_size"])
+                                                           else repr(row["strike_price"])))
         except OrderError:
             raise                                  # a specific reason, such as a non-standard lot size
         except (KeyError, ValueError, TypeError):
@@ -155,7 +162,7 @@ class OptionContract:
         # Nothing is assumed about a field that is missing: an adjusted contract can keep a lot size of 100.
         if "option_standard_type" not in row or "index_option_type" not in row or "stock_type" not in row:
             _fail("INVALID_CHAIN_ROW")
-        if row["option_standard_type"] != "STANDARD":
+        if row["option_standard_type"] != "STANDARD" or lot != STANDARD_MULTIPLIER:
             _fail("NON_STANDARD_CONTRACT")
         if row["index_option_type"] != "N/A" or row["stock_type"] != "DRVT" or contract.underlying in INDEX_ROOTS:
             _fail("INDEX_OPTIONS_NOT_SUPPORTED")

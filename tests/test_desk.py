@@ -428,3 +428,16 @@ def test_an_order_larger_than_the_gateway_takes_is_blocked_before_any_intent_exi
         _, status = confirm_one(runtime)                                 # the strategy wants 3
         assert status == "RISK_BLOCKED" and broker.writes() == []
         assert runtime.db.execute("SELECT COUNT(*) FROM intents").fetchone()[0] == 0
+
+
+def test_a_buy_ticket_for_a_symbol_the_strategy_manages_is_stopped_where_it_is_sent_too(tmp_path):
+    # The ticket may have been recorded by another process, such as the panel, started with other --symbols.
+    with system(tmp_path, policy=limits()) as (runtime, adapter, broker, session, clock):
+        runtime.quote_provider = Quotes(clock)
+        clock.value += timedelta(seconds=1)
+        ticket = runtime.desk.submit(LIMIT_BUY)["ticket_id"]         # AMD: accepted, the strategy manages only NVDA here
+        runtime.desk.confirm(ticket)
+        runtime.symbols = (*runtime.symbols, "AMD")                  # the watch loop that sends it does manage AMD
+        assert tick(runtime, clock)["limit_orders_sent"] == 0
+        shown = state_of(runtime, ticket)
+        assert shown["status"] == "NOT_SENT" and "SYMBOL_IS_MANAGED_BY_THE_STRATEGY" in shown["reason"] and broker.writes() == []
