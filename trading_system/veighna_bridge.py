@@ -670,35 +670,40 @@ class FutuPaperAdapter:
                     raise BridgeError("Available paper long position is unknown; no short sale is permitted.")
                 if quantity > _integer(position[0]["can_sell_qty"], "sellable quantity", minimum=0):
                     raise BridgeError("Paper sell exceeds queried sellable long shares.")
-            self.intents[client_id] = {"client_id": client_id, "payload": payload,
-                                       "status": "SUBMITTING", "order_id": None}
-            self._persist(required=True)
-            try:
-                response = self.context.place_order(price=float(price), qty=quantity, code=f"US.{symbol}",
-                    trd_side=self.sdk.TrdSide.BUY if side == "BUY" else self.sdk.TrdSide.SELL,
-                    order_type=self.sdk.OrderType.NORMAL, time_in_force=self.sdk.TimeInForce.DAY,
-                    adjust_limit=0, fill_outside_rth=False, session=self.sdk.Session.RTH,
-                    remark=client_id, **self._kwargs())
-            except Exception:
-                self._unknown(client_id)
-                raise BridgeError("Paper submission outcome is unknown; query before any further submission.") from None
-            # Non-OK does not prove that no order reached a broker. Conservatively
-            # treat it as unknown rather than resubmit a possibly accepted intent.
-            if not isinstance(response, tuple) or len(response) != 2 or response[0] != self.sdk.RET_OK:
-                self._unknown(client_id)
-                raise BridgeError("Paper submission was not confirmed; reconciliation is required.")
-            rows = self._rows(response, "submit")
-            if len(rows) != 1 or not rows[0].get("order_id"):
-                self._unknown(client_id)
-                raise BridgeError("Paper response had no unique order identity; do not resubmit.")
-            order_id = str(rows[0]["order_id"])
-            self.intents[client_id].update(order_id=order_id, status="ACKNOWLEDGED")
-            self.orders[order_id] = {"client_id": client_id, "quantity": quantity, "symbol": symbol,
-                "side": side, "cum_qty": 0, "cum_notional": "0", "status": "SUBMITTING", "updated_at": None}
-            self._persist(required=True)
-            for row in [rows[0], *self._pending_pushes.pop(order_id, [])]:
-                self.process_order_snapshot(row, trusted_query=True)
-            return deepcopy(self.intents[client_id])
+            return self._commit_and_send(client_id, payload, {"price": float(price), "qty": quantity, "code": f"US.{symbol}"})
+
+    def _commit_and_send(self, client_id, payload, place_kwargs):
+        """Save the intent durably, then make the one broker call. Called with the lock held, after every check."""
+        symbol, side, quantity = payload["symbol"], payload["side"], payload["quantity"]
+        self.intents[client_id] = {"client_id": client_id, "payload": payload,
+                                   "status": "SUBMITTING", "order_id": None}
+        self._persist(required=True)
+        try:
+            response = self.context.place_order(
+                trd_side=self.sdk.TrdSide.BUY if side == "BUY" else self.sdk.TrdSide.SELL,
+                order_type=self.sdk.OrderType.NORMAL, time_in_force=self.sdk.TimeInForce.DAY,
+                adjust_limit=0, fill_outside_rth=False, session=self.sdk.Session.RTH,
+                remark=client_id, **place_kwargs, **self._kwargs())
+        except Exception:
+            self._unknown(client_id)
+            raise BridgeError("Paper submission outcome is unknown; query before any further submission.") from None
+        # Non-OK does not prove that no order reached a broker. Conservatively
+        # treat it as unknown rather than resubmit a possibly accepted intent.
+        if not isinstance(response, tuple) or len(response) != 2 or response[0] != self.sdk.RET_OK:
+            self._unknown(client_id)
+            raise BridgeError("Paper submission was not confirmed; reconciliation is required.")
+        rows = self._rows(response, "submit")
+        if len(rows) != 1 or not rows[0].get("order_id"):
+            self._unknown(client_id)
+            raise BridgeError("Paper response had no unique order identity; do not resubmit.")
+        order_id = str(rows[0]["order_id"])
+        self.intents[client_id].update(order_id=order_id, status="ACKNOWLEDGED")
+        self.orders[order_id] = {"client_id": client_id, "quantity": quantity, "symbol": symbol,
+            "side": side, "cum_qty": 0, "cum_notional": "0", "status": "SUBMITTING", "updated_at": None}
+        self._persist(required=True)
+        for row in [rows[0], *self._pending_pushes.pop(order_id, [])]:
+            self.process_order_snapshot(row, trusted_query=True)
+        return deepcopy(self.intents[client_id])
 
     def _unknown(self, client_id):
         self.intents[client_id]["status"] = "SUBMISSION_UNKNOWN"
