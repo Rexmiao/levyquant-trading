@@ -33,7 +33,7 @@ const ZH = {
   "type.TRAILING_STOP_LIMIT": "跟踪止损限价", "type.MARKET": "市价",
   "f.limit": "限价（美元）", "f.stop": "止损价（美元）", "f.trailtype": "跟踪方式", "f.trailvalue": "跟踪距离",
   "trail.AMOUNT": "金额（美元）", "trail.PERCENT": "百分比", "f.offset": "限价偏移（美元）", "f.cap": "最多花多少（美元）",
-  "limits.title": "你的限额（系统对这些没有默认值）",
+  "limits.title": "你的限额：改一改，看看哪些会被拒绝（真实系统对这些没有默认值）",
   "limits.qty": "每单最多股数", "limits.usd": "每张买单最多美元", "limits.working": "同时在途的买单数", "limits.already": "已经在途的买单数",
   "verdict.title": "2 · 下单台的答复",
   "verdict.wait": "订单逻辑加载完成后，答复会显示在这里。",
@@ -142,12 +142,13 @@ const CODES = {
   INVALID_POLICY_NOTIONAL: ["The per-order USD limit is not a valid amount.", "每单美元上限不是有效金额。"],
   INVALID_POLICY_WORKING_ORDERS: ["Working buy orders at once must be a whole number from 1 to 100.", "同时在途的买单数必须是 1 到 100 之间的整数。"],
 };
-const BASE = { symbol: "DEMO", max_quantity_per_order: 5, max_notional_per_order: "2000", max_working_orders: 1, working_buy_orders: 0 };
+// Generous starting limits so a visitor can try realistic sizes; the checks are the same at any size.
+const BASE = { symbol: "DEMO", max_quantity_per_order: 2000, max_notional_per_order: "200000", max_working_orders: 1, working_buy_orders: 0 };
 const PRESETS = {
-  limit: { ...BASE, side: "BUY", quantity: 1, order_type: "LIMIT", limit_price: "99.50", max_notional: "500" },
-  stop: { ...BASE, side: "SELL", quantity: 1, order_type: "STOP", stop_price: "97.00", max_notional: "500" },
-  trail: { ...BASE, side: "SELL", quantity: 1, order_type: "TRAILING_STOP", trail_type: "AMOUNT", trail_value: "2", max_notional: "500" },
-  refused: { ...BASE, side: "BUY", quantity: 8, order_type: "LIMIT", limit_price: "99.50", max_notional: "1000" },
+  limit: { ...BASE, side: "BUY", quantity: 500, order_type: "LIMIT", limit_price: "99.50", max_notional: "50000" },
+  stop: { ...BASE, side: "SELL", quantity: 500, order_type: "STOP", stop_price: "97.00", max_notional: "50000" },
+  trail: { ...BASE, side: "SELL", quantity: 500, order_type: "TRAILING_STOP", trail_type: "AMOUNT", trail_value: "2", max_notional: "50000" },
+  refused: { ...BASE, side: "BUY", quantity: 2500, order_type: "LIMIT", limit_price: "50.00", max_notional: "150000" },
 };
 const usable = (multipliers) => multipliers.map((m) => ({ m, age: 0 }));
 const SCENARIOS = {

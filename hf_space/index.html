@@ -58,7 +58,7 @@
         <label><span data-i18n="f.side">Side</span>
           <select name="side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
         <label><span data-i18n="f.quantity">Shares</span>
-          <input name="quantity" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
+          <input name="quantity" type="number" min="1" step="1" inputmode="numeric" value="500"></label>
         <label><span data-i18n="f.symbol">Symbol</span>
           <input name="symbol" type="text" maxlength="8" value="DEMO" spellcheck="false"></label>
         <label class="wide"><span data-i18n="f.type">Order type</span>
@@ -81,15 +81,15 @@
         <label data-for="TRAILING_STOP_LIMIT"><span data-i18n="f.offset">Limit offset (USD)</span>
           <input name="limit_offset" type="text" inputmode="decimal" value="0.50"></label>
         <label><span data-i18n="f.cap">Most it may cost (USD)</span>
-          <input name="max_notional" type="text" inputmode="decimal" value="500"></label>
+          <input name="max_notional" type="text" inputmode="decimal" value="50000"></label>
       </div>
       <details class="limits">
-        <summary data-i18n="limits.title">Your limits (the system has no defaults for these)</summary>
+        <summary data-i18n="limits.title">Your limits: change them and see what gets refused (the real system has no defaults for these)</summary>
         <div class="grid">
           <label><span data-i18n="limits.qty">Most shares per order</span>
-            <input name="max_quantity_per_order" type="number" min="1" step="1" value="5"></label>
+            <input name="max_quantity_per_order" type="number" min="1" step="1" value="2000"></label>
           <label><span data-i18n="limits.usd">Most USD per buy order</span>
-            <input name="max_notional_per_order" type="text" inputmode="decimal" value="2000"></label>
+            <input name="max_notional_per_order" type="text" inputmode="decimal" value="200000"></label>
           <label><span data-i18n="limits.working">Working buy orders at once</span>
             <input name="max_working_orders" type="number" min="1" step="1" value="1"></label>
           <label><span data-i18n="limits.already">Buy orders already working</span>
