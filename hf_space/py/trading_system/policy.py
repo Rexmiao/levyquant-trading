@@ -36,6 +36,7 @@ _UNDERLYING = re.compile(r"[A-Z]{1,6}\Z")
 _STRATEGY = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,159}\Z")
 _DECIMAL = re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,6})?\Z")
 _REPORT_SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,2})?\Z")
+_REPORT_CONTRACT = re.compile(r"[A-Z]{1,6}[0-9]{6}[CP][1-9][0-9]{0,9}\Z")
 
 
 def _fail(code):
@@ -395,7 +396,8 @@ def daily_cancel_report(session_date, cancelled, *, policies=()):
         # pattern-checked because they are written into the reminder text.
         if (not isinstance(row, dict) or not isinstance(row.get("strategy_id"), str)
                 or not _STRATEGY.fullmatch(row["strategy_id"])
-                or not isinstance(row.get("symbol"), str) or not _REPORT_SYMBOL.fullmatch(row["symbol"])
+                or not isinstance(row.get("symbol"), str)
+                or not (_REPORT_SYMBOL.fullmatch(row["symbol"]) or _REPORT_CONTRACT.fullmatch(row["symbol"]))
                 or row.get("side") not in ("BUY", "SELL")
                 or type(row.get("quantity")) is not int or type(row.get("filled_quantity")) is not int
                 or row["quantity"] < 1 or not 0 <= row["filled_quantity"] < row["quantity"]):
@@ -408,7 +410,8 @@ def daily_cancel_report(session_date, cancelled, *, policies=()):
         lines = [f"{stamp} 收盘前系统撤掉了 {len(rows)} 张未成交订单："]
         for row in rows:
             side = "买入" if row["side"] == "BUY" else "卖出"
-            lines.append(f"- {row['strategy_id']}：{side} {row['symbol']} {row['quantity']} 股，已成交 {row['filled_quantity']} 股")
+            unit = "张（期权）" if _REPORT_CONTRACT.fullmatch(row["symbol"]) else "股"
+            lines.append(f"- {row['strategy_id']}：{side} {row['symbol']} {row['quantity']} {unit}，已成交 {row['filled_quantity']} {unit}")
     else:
         lines = [f"{stamp} 收盘前没有需要撤掉的未成交订单。"]
     if flatten:

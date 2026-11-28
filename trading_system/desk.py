@@ -23,6 +23,11 @@ running, and they expire at the end of the trading day.
 Not available yet: market orders (the execution path sends limits only), which
 also means a fired stop needs the strategy's protected-limit setting; and
 extended-hours orders.
+
+Option tickets are limit orders only: buy to open, or sell to close contracts
+this system itself bought. They take the same life as a stock limit ticket and
+their own limits (the ``options`` part of the user's limits file). No stops, no
+shorts, no multi-leg orders.
 """
 from __future__ import annotations
 
@@ -43,7 +48,7 @@ OPEN_STATES = ("AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED")
 # A fired stop keeps trying to send its order for this long, then reports that it failed.
 CHILD_RETRY_SECONDS = 60
 _SPEC_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price",
-                "trail_type", "trail_value", "limit_offset", "session")
+                "trail_type", "trail_value", "limit_offset", "session", "instrument_type", "open_close")
 UNPROTECTED_AFTER_SECONDS = 60
 _NY = ZoneInfo("America/New_York")
 _UNKNOWN_INTENT = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
@@ -105,16 +110,19 @@ class OrderDesk:
                 raise OrderError("MARKET_ORDERS_NOT_AVAILABLE_YET")
             if spec.session != "RTH":
                 raise OrderError("EXTENDED_HOURS_NOT_AVAILABLE_YET")
-            if spec.is_trigger and policy.stop_child != "PROTECTED_LIMIT":
-                raise OrderError("STOP_NEEDS_PROTECTED_LIMIT_SETTING")
-            if spec.quantity > policy.max_quantity_per_order:
-                # The order gateway takes at most this many shares in one order, for sells as well.
-                raise OrderError("QUANTITY_EXCEEDS_POLICY")
-            if spec.side == "BUY" and spec.symbol in self.rt.symbols:
-                # The strategy counts every share of its symbols as its own position and would
-                # later sell them. A ticket may sell such shares (a stop), never add to them.
-                raise OrderError("SYMBOL_IS_MANAGED_BY_THE_STRATEGY")
-            policy.check_order(spec, working_buy_orders=self._working_buys())
+            if spec.instrument_type == "OPTION":
+                self._option_static(spec, _at(self.rt.clock()))
+            else:
+                if spec.is_trigger and policy.stop_child != "PROTECTED_LIMIT":
+                    raise OrderError("STOP_NEEDS_PROTECTED_LIMIT_SETTING")
+                if spec.quantity > policy.max_quantity_per_order:
+                    # The order gateway takes at most this many shares in one order, for sells as well.
+                    raise OrderError("QUANTITY_EXCEEDS_POLICY")
+                if spec.side == "BUY" and spec.symbol in self.rt.symbols:
+                    # The strategy counts every share of its symbols as its own position and would
+                    # later sell them. A ticket may sell such shares (a stop), never add to them.
+                    raise OrderError("SYMBOL_IS_MANAGED_BY_THE_STRATEGY")
+                policy.check_order(spec, working_buy_orders=self._working_buys())
         except OrderError as error:
             return {"status": "REJECTED", "reason": error.code}
         except TypeError:
@@ -146,8 +154,11 @@ class OrderDesk:
         if self.rt.config.policy is None or self.rt.policy()["mode"] == "ALERT_ONLY":
             return {**self._public(row), "confirmation": "REJECTED: alert-only mode (or no limits file): tickets cannot be confirmed"}
         try:
-            # Counted again here: tickets recorded earlier but confirmed later must still fit the limit.
-            self.rt.config.policy.check_order(spec, working_buy_orders=self._working_buys())
+            if spec.instrument_type == "OPTION":
+                self._option_static(spec, now)
+            else:
+                # Counted again here: tickets recorded earlier but confirmed later must still fit the limit.
+                self.rt.config.policy.check_order(spec, working_buy_orders=self._working_buys())
         except OrderError as error:
             return {**self._public(row), "confirmation": "REJECTED: " + error.code}
         with self.rt._transaction():
@@ -224,9 +235,12 @@ class OrderDesk:
 
     def _working_buys(self):
         """Unfinished BUY orders at the broker plus BUY tickets that are confirmed or armed."""
-        count = sum(1 for intent in self.rt._working_intents() if json.loads(intent["payload"]).get("side") == "BUY")
+        # Stock orders only: option orders have limits of their own, in contracts and premium.
+        count = sum(1 for intent in self.rt._working_intents()
+                    if (payload := json.loads(intent["payload"])).get("side") == "BUY" and payload.get("instrument") != "OPTION")
         for row in self.rt.db.execute("SELECT spec FROM tickets WHERE status IN ('PENDING_SEND','ARMED')"):
-            count += json.loads(row["spec"])["side"] == "BUY"
+            spec = json.loads(row["spec"])
+            count += spec["side"] == "BUY" and spec.get("instrument_type", "EQUITY") != "OPTION"
         return count
 
     def expire_day(self):
@@ -292,7 +306,10 @@ class OrderDesk:
             with self.rt._transaction():
                 self._set(row["id"], "EXPIRED", "not sent within the time limit after confirmation")
             return 0
-        return self._send(row["id"], self._spec(row), ticket_id=row["id"], deadline=deadline)
+        spec = self._spec(row)
+        if spec.instrument_type == "OPTION":
+            return self._send_option(row["id"], spec, ticket_id=row["id"], deadline=deadline)
+        return self._send(row["id"], spec, ticket_id=row["id"], deadline=deadline)
 
     def _quote(self, symbol):
         """A fresh quote for one symbol, or None. Never a bar close."""
@@ -503,6 +520,164 @@ class OrderDesk:
         except BridgeError as error:
             # Typically the lease was busy, or a broker read failed. Nothing was sent; the
             # next pass tries again until the ticket's own time limit ends it.
+            rt._audit("DESK_STEP_SKIPPED", {"ticket_id": ticket_id, "reason": str(error)[:120]})
+            return 0
+
+    # ---- option tickets -------------------------------------------------------------------------------
+
+    def _option_static(self, spec, now):
+        """The option limits that need no account state: at record and at confirmation time.
+
+        Holdings, open contracts and premium already at risk are only known with
+        the account in hand, so the full check runs again when the order is sent.
+        """
+        options = self.rt.config.policy.options
+        if options is None:
+            raise OrderError("OPTION_LIMITS_REQUIRED")
+        if spec.order_type != "LIMIT":
+            raise OrderError("OPTION_STOPS_NOT_AVAILABLE_YET")
+        options.check_order(spec, today=now.astimezone(_NY).date(), open_contracts=0, premium_at_risk=Decimal(0),
+                            held_contracts=spec.quantity)
+
+    @staticmethod
+    def _option_book(adapter):
+        """Long contracts this system holds, and what it paid for them, from its own fills. (contracts, USD)"""
+        held, cost = {}, {}
+        for row in getattr(adapter, "executions", []):
+            if row.get("instrument") != "OPTION":
+                continue
+            name, quantity = row["symbol"], row["quantity"]
+            value = Decimal(row["notional"]) * row["multiplier"]
+            if row["side"] == "BUY":
+                held[name], cost[name] = held.get(name, 0) + quantity, cost.get(name, Decimal(0)) + value
+            elif held.get(name, 0) > 0:
+                # A sale releases the same share of what was paid as it removes of the holding.
+                cost[name] -= cost[name] * min(quantity, held[name]) / held[name]
+                held[name] -= min(quantity, held[name])
+        return sum(held.values()), sum(cost.values(), Decimal(0))
+
+    def _send_option(self, client_id, spec, *, ticket_id, deadline):
+        """One option limit order, buy to open or sell to close, with the intent saved first. Returns 1 if sent."""
+        rt = self.rt
+
+        def stop(status, reason):
+            with rt._transaction():
+                self._set(ticket_id, status, reason)
+            return 0
+
+        try:
+            with rt._lease():
+                policy, adapter, dispatcher = rt.config.policy, rt.paper_adapter, rt.order_dispatcher
+                source = getattr(rt, "option_source", None)
+                now = _at(rt.clock())
+                market = rt.market_state(now)
+                # First of all: an order whose fate is unknown stops everything, and the ticket must say that.
+                if rt.db.execute("SELECT 1 FROM intents WHERE status IN ('SUBMITTING','SUBMISSION_UNKNOWN','PERSISTENCE_FAILED') LIMIT 1").fetchone():
+                    return stop("NOT_SENT", "an order with an unknown outcome blocks new orders until it is reconciled")
+                if (policy is None or policy.options is None or rt.policy()["environment"] != "BROKER_PAPER" or adapter is None
+                        or getattr(adapter, "status", "NOT_CONFIGURED") != "READY" or source is None
+                        or not callable(getattr(dispatcher, "submit_option_limit", None)) or getattr(dispatcher, "max_contracts", 0) < 1):
+                    return stop("NOT_SENT", "the option path is not ready: option limits, the paper backend or option quotes are missing")
+                if getattr(adapter, "option_enabled", False) is not True:
+                    return stop("NOT_SENT", "option orders have not been accepted on this computer; run paper-accept-option yourself first")
+                if rt.policy()["paused"]:
+                    return stop("NOT_SENT", "new orders are paused")
+                row = self._row(ticket_id)
+                if row["status"] != "PENDING_SEND":
+                    return 0                             # withdrawn or ended meanwhile
+                invalid = self._invalid(row, now)
+                if invalid:
+                    with rt._transaction():
+                        self._set(ticket_id, *invalid)
+                    return 0
+                if market.get("status") != "READY" or not market["session_open"] <= now < market["session_close"]:
+                    return stop("NOT_SENT", "regular trading hours only")
+                opening = spec.position_effect == "OPEN"
+                if opening and rt.config.manage_order_expiry and rt._in_close_window(now, market):
+                    return stop("NOT_SENT", "NEW_ENTRY_REFUSED_NEAR_CLOSE")
+                options, contract = policy.options, spec.contract
+                try:
+                    # Always from a fresh look at the account: the adapter compares what the
+                    # account holds of this contract with what this system itself opened.
+                    namespace = rt.bind_paper_adapter(adapter)
+                    stored = rt.db.execute("SELECT payload FROM broker_states WHERE account=?", (namespace,)).fetchone()
+                    if stored:
+                        adapter.restore_state(json.loads(stored["payload"]))
+                    reconciliation = adapter.reconcile()
+                    if reconciliation.get("status") not in {"queried", "matched"} or getattr(adapter, "requires_reconciliation", True):
+                        return stop("NOT_SENT", "the paper account has unresolved reconciliation state")
+                    if any(str(order.get("order_status", "")) not in rt_terminal() for order in reconciliation.get("orders", [])):
+                        return stop("NOT_SENT", "another order of this system is still working")
+                    open_contracts, at_risk = self._option_book(adapter)
+                    options.check_order(spec, today=now.astimezone(_NY).date(), open_contracts=open_contracts, premium_at_risk=at_risk,
+                                        held_contracts=max(0, adapter.owned_quantity(contract.symbol)))
+                    if spec.quantity > dispatcher.max_contracts:
+                        raise OrderError("CONTRACTS_EXCEED_POLICY")
+                    if opening:
+                        # The contract must exist in the service's own chain, which also rules out an
+                        # index option that the built-in list does not know.
+                        chain = source.read_chain(contract.underlying, contract.expiry, contract.expiry)
+                        if contract not in chain["contracts"]:
+                            raise OrderError("CONTRACT_NOT_IN_THE_OPTION_CHAIN")
+                        adapter.register_option_contracts([contract])
+                    quote = source.read_quote(contract)
+                    now = _at(rt.clock())
+                    if not quote["usable"]:
+                        return stop("NOT_SENT", f"no usable option quote ({quote['reason']}); a last price is never used instead")
+                    options.check_quote(spec, bid=quote["bid"], ask=quote["ask"])
+                    funds = reconciliation.get("funds", [])
+                    premium = contract.premium_value(Decimal(spec.limit_price), spec.quantity) + Decimal(options.fee_reserve_per_contract) * spec.quantity
+                    if opening and (len(funds) != 1 or funds[0].get("us_cash") in (None, "") or premium > Decimal(str(funds[0]["us_cash"]))):
+                        return stop("NOT_SENT", "not enough USD cash for the premium; buying power is not used")
+                except OrderError as error:
+                    return stop("NOT_SENT", error.code)
+                except Exception as error:
+                    code = getattr(error, "code", None)
+                    if not isinstance(code, str):
+                        raise
+                    return stop("NOT_SENT", f"option data could not be read ({code})")
+                economics = {"symbol": contract.symbol, "side": spec.side, "quantity": spec.quantity, "price": spec.limit_price,
+                             "instrument": "OPTION", "effect": spec.position_effect, "quote_at": self._stamp(quote["event_time"]),
+                             "broker_namespace": namespace, "origin": spec.origin, "ticket_id": ticket_id}
+                with rt._transaction():
+                    if self._row(ticket_id)["status"] != "PENDING_SEND":
+                        return 0                         # withdrawn while the checks ran: nothing is sent
+                    if rt.db.execute("SELECT 1 FROM intents WHERE id=?", (client_id,)).fetchone():
+                        self._set(ticket_id, "NOT_SENT", "this order already has an intent and is never sent twice")
+                        return 0
+                    rt.db.execute("INSERT INTO intents VALUES(?,NULL,?,?,?,?,NULL)",
+                                  (client_id, self._stamp(now), rt.owner, "SUBMITTING", json.dumps(economics, sort_keys=True)))
+                    rt._audit("INTENT_COMMITTED_BEFORE_RPC", {"intent_id": client_id, "ticket_id": ticket_id, "instrument": "OPTION"})
+                try:
+                    send_at = _at(rt.clock())
+                    current, late = rt.policy(), send_at >= deadline
+                    if (not -MAX_CLOCK_SKEW_SECONDS <= (send_at - quote["event_time"]).total_seconds() < 5 or current["paused"]
+                            or current["mode"] == "ALERT_ONLY" or late):
+                        with rt._transaction():
+                            rt.db.execute("UPDATE intents SET status='CANCELLED_BEFORE_RPC' WHERE id=?", (client_id,))
+                        return stop("EXPIRED" if late else "NOT_SENT", "not sent within the time limit after confirmation" if late
+                                    else "the quote aged or the system was paused just before sending")
+                    receipt = dispatcher.submit_option_limit(
+                        client_id=client_id, symbol=contract.symbol, side=spec.side, effect=spec.position_effect, quantity=spec.quantity,
+                        price=spec.limit_price, bid=quote["bid"], ask=quote["ask"], quote_at=min(quote["event_time"], send_at), as_of=send_at,
+                        penny=contract.underlying in options.penny_increment_underlyings)
+                    with rt._transaction():
+                        rt.db.execute("UPDATE intents SET status=CASE WHEN status='SUBMITTING' THEN ? ELSE status END,receipt=? WHERE id=?",
+                                      (receipt["status"], json.dumps(receipt, default=str), client_id))
+                        self._set(ticket_id, "SENT", "option limit order sent; follow it with status and reconcile")
+                    return 1
+                except Exception as error:
+                    known = getattr(adapter, "intents", {})
+                    not_sent = known.get(client_id, {}).get("status") == "NOT_SENT" or (
+                        getattr(error, "not_sent", False) is True and client_id not in known)
+                    with rt._transaction():
+                        rt.db.execute("UPDATE intents SET status=? WHERE id=?", ("NOT_SENT" if not_sent else "SUBMISSION_UNKNOWN", client_id))
+                        if not_sent:
+                            self._set(ticket_id, "NOT_SENT", "nothing reached the broker: " + str(error)[:160])
+                        else:
+                            self._set(ticket_id, "SUBMISSION_UNKNOWN", "outcome unknown; reconcile before anything else")
+                    return 0
+        except BridgeError as error:
             rt._audit("DESK_STEP_SKIPPED", {"ticket_id": ticket_id, "reason": str(error)[:120]})
             return 0
 

@@ -127,6 +127,14 @@ $cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
 & $py -m trading_system --paper-cli $cli paper-accept-option
 ```
 
+在这之后，并且限额文件里有 `options` 部分时，期权票据的记录和确认方式与其他票据相同。只支持限价单：买入开仓，或卖出平仓程序自己买入的合约。`--quantity` 是张数，`--limit-price` 是每股权利金。
+
+```powershell
+& $py -m trading_system @common ticket --instrument OPTION --open-close OPEN --symbol SPY261218C730000 --side BUY --quantity 1 --type LIMIT --limit-price 2.50 --max-notional 300
+```
+
+这条通路只对着假券商测试过。还没有任何经票据下的期权订单到达过模拟账户。
+
 ## 使用
 
 ### 1. 写下你的限额
@@ -219,7 +227,7 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 | | 内容 |
 | --- | --- |
 | **在真实模拟账户上验收过** | 账户的只读对账。一张 1 股限价买单被受理、读回并撤销。读取了过去一个交易日的真实五分钟 K 线。 |
-| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1097 项测试。 |
+| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1134 项测试。 |
 | **哪里都还没有验证** | 交易时段内的行为：正在形成的 K 线如何标注、报价是否新到足以据此行动、任何方式下完整运行一天。 |
 
 离线测试通过，不代表真实服务的行为相同。在你自己的模拟账户上验收之前，请把每一项"只做过离线测试"都当作未经证实。

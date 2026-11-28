@@ -53,6 +53,10 @@ def parser():
     for flag in ("--limit-price", "--stop-price", "--trail-value", "--limit-offset"):
         ticket.add_argument(flag)
     ticket.add_argument("--trail-type", choices=["AMOUNT", "PERCENT"])
+    ticket.add_argument("--instrument", dest="instrument_type", choices=["EQUITY", "OPTION"], default="EQUITY",
+                        help="OPTION: --symbol is a contract such as SPY261218C730000, --quantity is contracts, limit orders only")
+    ticket.add_argument("--open-close", dest="open_close", choices=["OPEN", "CLOSE"],
+                        help="Required for an option: BUY with OPEN, or SELL with CLOSE for contracts this system bought")
     for name, text in (("ticket-confirm", "Confirm a recorded ticket: a limit order is then sent by the watch loop, a stop starts watching quotes"),
                        ("ticket-cancel", "Withdraw a ticket that has not reached the broker")):
         sub = commands.add_parser(name, help=text)
@@ -277,9 +281,16 @@ def main(argv=None):
                     runtime.config = replace(runtime.config, paper_account_id=adapter.account_id, manage_order_expiry=True)
                     runtime.bind_paper_adapter(adapter, make_quote_provider(runtime_dir=runtime.runtime_dir, source=market_source))
                     from trading_system.paper_gateway import PaperGatewaySession
+                    # Option orders are routed only with the user's option limits and this account's option acceptance.
+                    option_limits = policy.options if policy else None
+                    with_options = option_limits is not None and getattr(adapter, "option_enabled", False) is True
                     session = stack.enter_context(PaperGatewaySession(runtime_dir=runtime.runtime_dir / "veighna-paper", adapter=adapter,
-                        max_shares=policy.max_quantity_per_order if policy else 1))
+                        max_shares=policy.max_quantity_per_order if policy else 1,
+                        max_contracts=option_limits.max_contracts_per_order if with_options else 0))
                     runtime.order_dispatcher = session
+                    if with_options:
+                        from trading_system.option_marketdata import OfficialCliOptionSource
+                        runtime.option_source = OfficialCliOptionSource(configured_executable(args.paper_cli))
                 else:
                     runtime.paper_adapter = adapter
             elif can_configure and args.backend:
@@ -320,9 +331,11 @@ def main(argv=None):
             elif args.command == "ticket":
                 fields = {"symbol": args.ticket_symbol, "side": args.side, "quantity": args.quantity,
                           "order_type": args.order_type, "max_notional": args.max_notional}
-                for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset"):
+                for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "open_close"):
                     if getattr(args, name) is not None:
                         fields[name] = getattr(args, name)
+                if args.instrument_type != "EQUITY":
+                    fields["instrument_type"] = args.instrument_type
                 value = runtime.desk.submit(fields)
             elif args.command == "ticket-confirm":
                 value = runtime.desk.confirm(args.ticket_id)

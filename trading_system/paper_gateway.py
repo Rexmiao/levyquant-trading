@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import threading
 
+from .options import INDEX_ROOTS, OptionContract
 from .veighna_bridge import BridgeError, _RUNTIME_LOCK, _at, _decimal, _integer, _load_vnpy, _symbol
 
 
@@ -26,8 +27,22 @@ _STATUSES = {"SUBMITTING", "ACKNOWLEDGED", "SUBMISSION_UNKNOWN", "WAITING_SUBMIT
 _CLIENT = re.compile(r"[A-Za-z0-9_-]{1,48}\Z")
 
 
+_OPTION_EXTRA = {"quote_at", "as_of", "limit_price", "instrument", "bid", "ask", "penny"}
+
+
 def _same(left, right):
     return type(left) is type(right) and left == right
+
+
+def _contract_symbol(value):
+    """The symbol of an option contract, written exactly as this system writes it."""
+    try:
+        contract = OptionContract.parse_symbol(value)
+    except (ValueError, TypeError):
+        raise BridgeError("An option order names one exact, readable contract.") from None
+    if contract.symbol != value or contract.underlying in INDEX_ROOTS:
+        raise BridgeError("An option order names one exact, readable contract.")
+    return value
 
 
 class PaperGatewaySession:
@@ -41,8 +56,15 @@ class PaperGatewaySession:
 
     order_path = "veighna_main_engine_paper_gateway"
 
-    def __init__(self, runtime_dir, adapter, *, clock=None, max_shares=1):
+    def __init__(self, runtime_dir, adapter, *, clock=None, max_shares=1, max_contracts=0):
         self.adapter = adapter
+        # Option orders are routed only when the caller states a limit in contracts, from the user's option limits.
+        if type(max_contracts) is not int or not 0 <= max_contracts <= 999:
+            raise BridgeError("max_contracts must be an explicit whole number of contracts.")
+        if max_contracts and (getattr(adapter, "backend", None) != "CLI_sim_trade"
+                              or not callable(getattr(adapter, "submit_option_limit", None))):
+            raise BridgeError("Option orders are only available on the CLI paper backend.")
+        self.max_contracts = max_contracts
         # One share unless the caller raises it explicitly from a user-given limit.
         if type(max_shares) is not int or not 1 <= max_shares <= 10_000:
             raise BridgeError("max_shares must be an explicit whole number of shares.")
@@ -133,6 +155,8 @@ class PaperGatewaySession:
 
             def send_order(self, req):
                 session._ready()
+                if req.offset in {api.Offset.OPEN, api.Offset.CLOSE}:
+                    return self._send_option(req)
                 if (req.exchange != api.Exchange.SMART or req.type != api.OrderType.LIMIT
                         or req.direction not in {api.Direction.LONG, api.Direction.SHORT}
                         or req.offset != api.Offset.NONE or not _CLIENT.fullmatch(req.reference or "")
@@ -149,6 +173,33 @@ class PaperGatewaySession:
                         side="BUY" if req.direction == api.Direction.LONG else "SELL",
                         quantity=_integer(req.volume, "paper shares"),
                         price=context["limit_price"], quote_at=context["quote_at"], as_of=context["as_of"])
+                except Exception:
+                    session._sync_after_rpc()
+                    raise
+                session._sync_after_rpc()
+                context["receipt"] = deepcopy(receipt)
+                return f"{self.gateway_name}.{req.reference}"
+
+            def _send_option(self, req):
+                """An option request states OPEN or CLOSE; a stock request states neither. The two never mix."""
+                context = getattr(req, "extra", None)
+                if (req.exchange != api.Exchange.SMART or req.type != api.OrderType.LIMIT
+                        or (req.direction, req.offset) not in {(api.Direction.LONG, api.Offset.OPEN), (api.Direction.SHORT, api.Offset.CLOSE)}
+                        or not _CLIENT.fullmatch(req.reference or "")
+                        or not 1 <= _integer(req.volume, "contracts") <= session.max_contracts):
+                    raise BridgeError("The paper gateway accepts option limit orders to buy to open or sell to close, within the contract limit only.")
+                if not isinstance(context, dict) or set(context) != _OPTION_EXTRA or context["instrument"] != "OPTION":
+                    raise BridgeError("An option request must carry its quote, its timestamps and its instrument.")
+                if _decimal(req.price) != _decimal(context["limit_price"]):
+                    raise BridgeError("OrderRequest and original limit economics differ.")
+                session.route_count += 1
+                try:
+                    receipt = session.adapter.submit_option_limit(
+                        client_id=req.reference, symbol=_contract_symbol(req.symbol),
+                        side="BUY" if req.direction == api.Direction.LONG else "SELL",
+                        effect="OPEN" if req.offset == api.Offset.OPEN else "CLOSE",
+                        quantity=_integer(req.volume, "contracts"), price=context["limit_price"], bid=context["bid"], ask=context["ask"],
+                        quote_at=context["quote_at"], as_of=context["as_of"], penny=context["penny"])
                 except Exception:
                     session._sync_after_rpc()
                     raise
@@ -219,6 +270,28 @@ class PaperGatewaySession:
             raise BridgeError("The paper gateway did not return the same controlled adapter receipt.")
         return deepcopy(req.extra["receipt"])
 
+    def submit_option_limit(self, *, client_id, symbol, side, effect, quantity, price, bid, ask, quote_at=None, as_of=None, penny=False):
+        """One option limit order through the same MainEngine route. ``price`` is exact text; ``quantity`` is contracts."""
+        self._ready()
+        if (not isinstance(client_id, str) or not _CLIENT.fullmatch(client_id)
+                or (side, effect) not in {("BUY", "OPEN"), ("SELL", "CLOSE")}):
+            raise BridgeError("An option order is a buy to open or a sell to close, with a stable client ID.")
+        if type(quantity) is not int or not 1 <= quantity <= self.max_contracts:
+            raise BridgeError("The controlled paper OMS accepts whole contracts within its explicit contract limit.")
+        if not isinstance(price, str) or type(penny) is not bool:
+            raise BridgeError("An option limit price is exact text.")
+        limit = _decimal(price, "limit", minimum=Decimal("0.01"))
+        req = self.api.OrderRequest(symbol=_contract_symbol(symbol), exchange=self.api.Exchange.SMART,
+            direction=self.api.Direction.LONG if side == "BUY" else self.api.Direction.SHORT,
+            offset=self.api.Offset.OPEN if effect == "OPEN" else self.api.Offset.CLOSE,
+            type=self.api.OrderType.LIMIT, volume=quantity, price=float(limit), reference=client_id)
+        req.extra = {"quote_at": _at(quote_at), "as_of": _at(as_of), "limit_price": price, "instrument": "OPTION",
+                     "bid": bid, "ask": ask, "penny": penny}
+        vt_orderid = self.main.send_order(req, self.gateway.gateway_name)
+        if vt_orderid != f"{self.gateway.gateway_name}.{client_id}" or "receipt" not in req.extra:
+            raise BridgeError("The paper gateway did not return the same controlled adapter receipt.")
+        return deepcopy(req.extra["receipt"])
+
     def _sync_after_rpc(self):
         # A failing durable sink must not turn uncommitted memory into OMS truth.
         if self.adapter.status == "PERSISTENCE_FAILED":
@@ -247,9 +320,17 @@ class PaperGatewaySession:
             payload = intent.get("payload", {})
             if payload.get("side") not in {"BUY", "SELL"}:
                 raise BridgeError("Only explicit long/cash paper sides can be projected.")
-            normalized = {"symbol": _symbol(payload.get("symbol")), "side": payload["side"],
-                "quantity": _integer(payload.get("quantity"), "durable shares"),
+            option = payload.get("instrument") == "OPTION"
+            if not option and ("instrument" in payload or "effect" in payload):
+                raise BridgeError("A durable paper intent states an instrument this projection does not know.")
+            normalized = {"symbol": _contract_symbol(payload.get("symbol")) if option else _symbol(payload.get("symbol")),
+                "side": payload["side"], "quantity": _integer(payload.get("quantity"), "durable shares"),
                 "price": str(_decimal(payload.get("price"), "durable limit", minimum=Decimal("0.0001")))}
+            if option:
+                # Shown in the order view with its open/close flag; quantity is contracts.
+                if (payload["side"], payload.get("effect")) not in {("BUY", "OPEN"), ("SELL", "CLOSE")}:
+                    raise BridgeError("Only option buys to open and sells to close can be projected.")
+                normalized.update(instrument="OPTION", effect=payload["effect"])
             order_id = intent.get("order_id")
             row = orders.get(order_id) if order_id is not None else None
             if order_id is not None and (not isinstance(row, dict) or row.get("client_id") != client_id):
@@ -292,6 +373,11 @@ class PaperGatewaySession:
                                            separators=(",", ":")).encode()).hexdigest()
             item = {"client_id": owner["client_id"], "symbol": row["symbol"], "side": row["side"],
                     "broker_order_id": order_id, "cumulative": cumulative, "quantity": quantity, "price": price}
+            effect = plan[owner["client_id"]]["payload"].get("effect")
+            if (row.get("instrument") == "OPTION") != (effect is not None) or row.get("effect") != effect:
+                raise BridgeError("An execution's instrument must match its order.")
+            if effect is not None:
+                item["effect"] = effect
             if key in trades and trades[key] != item or key in self._trades and self._trades[key] != item:
                 raise BridgeError("An existing derived execution cannot be changed or replaced.")
             if key not in trades:
@@ -329,6 +415,7 @@ class PaperGatewaySession:
                 payload = row["payload"]
                 req = self.api.OrderRequest(symbol=payload["symbol"], exchange=self.api.Exchange.SMART,
                     direction=self.api.Direction.LONG if payload["side"] == "BUY" else self.api.Direction.SHORT,
+                    offset=self._offset(payload.get("effect")),
                     type=self.api.OrderType.LIMIT, volume=payload["quantity"], price=float(payload["price"]), reference=client_id)
                 item = req.create_order_data(client_id, self.gateway.gateway_name)
                 item.status = status_map.get(row["status"], self.api.Status.SUBMITTING)
@@ -339,6 +426,7 @@ class PaperGatewaySession:
                 item = self.api.TradeData(symbol=row["symbol"], exchange=self.api.Exchange.SMART,
                     orderid=row["client_id"], tradeid="DERIVED_" + trade_id,
                     direction=self.api.Direction.LONG if row["side"] == "BUY" else self.api.Direction.SHORT,
+                    offset=self._offset(row.get("effect")),
                     price=float(row["price"]), volume=row["quantity"], datetime=observed_at,
                     gateway_name=self.gateway.gateway_name)
                 item.extra = {**self._extra(row, observed_at), "source": "derived_from_order_cumulative",
@@ -348,6 +436,9 @@ class PaperGatewaySession:
             if changes or new_trades:
                 self._last_observed_at = observed_at
             return {"order_updates": len(changes), "new_trades": len(new_trades), "broker_rpc": False}
+
+    def _offset(self, effect):
+        return {None: self.api.Offset.NONE, "OPEN": self.api.Offset.OPEN, "CLOSE": self.api.Offset.CLOSE}[effect]
 
     def _extra(self, row, at):
         return {"execution_environment": "BROKER_PAPER", "backend": self.backend, "account_id": self.account_id,

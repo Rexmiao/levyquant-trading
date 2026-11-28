@@ -127,6 +127,14 @@ Option orders have their own acceptance, run after the one above and only during
 & $py -m trading_system --paper-cli $cli paper-accept-option
 ```
 
+After that, and with an `options` part in your limits file, an option ticket is recorded and confirmed like any other ticket. Limit orders only: buy to open, or sell to close contracts the program itself bought. `--quantity` is contracts and `--limit-price` is the premium per share.
+
+```powershell
+& $py -m trading_system @common ticket --instrument OPTION --open-close OPEN --symbol SPY261218C730000 --side BUY --quantity 1 --type LIMIT --limit-price 2.50 --max-notional 300
+```
+
+This path has been tested against a fake broker only. No option order placed through a ticket has reached the paper account yet.
+
 ## Use it
 
 ### 1. Write your limits
@@ -219,7 +227,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1097 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1134 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

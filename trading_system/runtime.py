@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -137,6 +138,8 @@ class TradingRuntime:
             next_capture_at = next_capture_at or marketdata.next_capture_at
         self.market_state, self.next_capture_at = market_state, next_capture_at
         self.market_source, self.quote_provider, self.paper_adapter = market_source, quote_provider, paper_adapter
+        # Option chains and quotes for option tickets; set by the command line when the limits file has an options part.
+        self.option_source = None
         if order_dispatcher is not None and not callable(order_dispatcher):
             raise RuntimeError("order_dispatcher must be a callable paper gateway entrypoint.")
         self.order_dispatcher = order_dispatcher
@@ -760,9 +763,14 @@ class TradingRuntime:
                     if intent["status"] not in UNKNOWN or intent["id"] in state["intents"]:
                         continue
                     economics = json.loads(intent["payload"])
+                    payload = {"symbol": economics["symbol"], "side": economics["side"],
+                               "quantity": economics["quantity"], "price": str(economics["price"])}
+                    if economics.get("instrument") == "OPTION":
+                        # Written as the adapter writes it, so the rebuilt intent equals the lost one.
+                        payload.update(price=format(Decimal(str(economics["price"])).normalize(), "f"),
+                                       instrument="OPTION", effect=economics["effect"])
                     state["intents"][intent["id"]] = {"client_id": intent["id"], "order_id": None,
-                        "status": "SUBMISSION_UNKNOWN", "payload": {"symbol": economics["symbol"], "side": economics["side"],
-                            "quantity": economics["quantity"], "price": str(economics["price"])}}
+                                                      "status": "SUBMISSION_UNKNOWN", "payload": payload}
                 adapter.restore_state(state)
                 report = adapter.reconcile()
                 self._sync_oms(adapter.export_state(), recovery=True)
