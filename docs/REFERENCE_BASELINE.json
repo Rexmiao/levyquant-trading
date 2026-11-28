@@ -1,0 +1,116 @@
+{
+  "reference_project": "Alpha Trading Lab",
+  "reference_commit": "06136b1f3c09ed7adceb70744b9777a37a55ac38",
+  "date": "2026-11-27",
+  "files": [
+    {
+      "source": "execution_lab/__init__.py",
+      "destination": "trading_system/__init__.py",
+      "reference_sha256": "4e20b76c7518d53885182d8cb0da5ff22a26b9a78e5a9e4a723fcb4eed1e5553",
+      "initial_extracted_sha256": "4e20b76c7518d53885182d8cb0da5ff22a26b9a78e5a9e4a723fcb4eed1e5553"
+    },
+    {
+      "source": "execution_lab/marketdata.py",
+      "destination": "trading_system/marketdata.py",
+      "reference_sha256": "7c024cb80353294027e965bb77c76aa8d5b8ea0e87d3dd18bf82ab375972d4b0",
+      "initial_extracted_sha256": "05557f5b25ab5bc754002d0ca6d85cabc4f37cda44a809df279627d670d540df"
+    },
+    {
+      "source": "execution_lab/runtime.py",
+      "destination": "trading_system/runtime.py",
+      "reference_sha256": "b0ea29bf3885e43539de23bdab99942deef84defd12b1680e3869ec7e61be6a7",
+      "initial_extracted_sha256": "a2fb3252f02ee8068e9f8ae9630924b051a6bd00183cb26e279c3ac154b77b23"
+    },
+    {
+      "source": "execution_lab/veighna_bridge.py",
+      "destination": "trading_system/veighna_bridge.py",
+      "reference_sha256": "86a22a5889510ebbd4f496e2a984519116419c12d07a3d9702271878a13afe58",
+      "initial_extracted_sha256": "c31af934e654c715ad47366df4a5382c6ed85b2fa2016f9c25f914c4fd0e37c0"
+    },
+    {
+      "source": "execution_lab/paper_gateway.py",
+      "destination": "trading_system/paper_gateway.py",
+      "reference_sha256": "5f00b4a4f61935a902a5216f348eaa4c8a30dc5a291596c50f62e74d5b5a8307",
+      "initial_extracted_sha256": "608ebbcada516474d3651a5add6d2d7dfef2658c22e1582dba6f69461e4b0549"
+    },
+    {
+      "source": "execution_lab/rest_paper.py",
+      "destination": "trading_system/rest_paper.py",
+      "reference_sha256": "1a179411741d3064319812153476e1784c5cbf95b8224ed1f65695e51dcb0ef3",
+      "initial_extracted_sha256": "1a179411741d3064319812153476e1784c5cbf95b8224ed1f65695e51dcb0ef3"
+    },
+    {
+      "source": "execution_lab/rest_transport.py",
+      "destination": "trading_system/rest_transport.py",
+      "reference_sha256": "4852624b32b914da6571b99f69ca962c262e25107d15a3d950f38be0d72c7d08",
+      "initial_extracted_sha256": "cb21ea9b3847c27d54a1a8d0aee87d477f9bda0c2917359410390870534a607d"
+    },
+    {
+      "source": "execution_lab/paper_oauth_read.py",
+      "destination": "trading_system/paper_oauth_read.py",
+      "reference_sha256": "c3d7b7af53d47a0d772a15c058962dc673dd46bcfe9141651992a5ae3b9c3759",
+      "initial_extracted_sha256": "c3d7b7af53d47a0d772a15c058962dc673dd46bcfe9141651992a5ae3b9c3759"
+    },
+    {
+      "source": "hf_space/intraday.py",
+      "destination": "trading_system/replay.py",
+      "reference_sha256": "115300f39dedc0059c09fe9b6f89f0fa3bbf48db4cf6b0b67934fe405b8400bd",
+      "initial_extracted_sha256": "327e956a3c078f6893e8601246b5c7379de439ae352ff3bd8e0bb307050e5840"
+    },
+    {
+      "source": "scripts/run_trading_system.py",
+      "destination": "trading_system/cli.py",
+      "reference_sha256": "5f9de4699d896e11e73c57dc0ed6d39b18af0ea10748bbd90a87cd881c804f4c",
+      "initial_extracted_sha256": "0a34a4c64566220eac3b1639cd8c83ab0a0e4256a9e8e3fefbd36b413c885aba"
+    },
+    {
+      "source": "tests/test_execution_marketdata.py",
+      "destination": "tests/test_execution_marketdata.py",
+      "reference_sha256": "28b1e1ef130d8245a5062af782d637de5523cbcd217e869e0a1595c6abec96af",
+      "initial_extracted_sha256": "18bb5580185435c0c6465e9114f2422b206dfb6abfdd20e4ac33e1229550c6af"
+    },
+    {
+      "source": "tests/test_execution_runtime.py",
+      "destination": "tests/test_execution_runtime.py",
+      "reference_sha256": "62a9fbf2d8d42ac6ee8374d320cdccff7f0e83dc06d331d89b86b93a159160a4",
+      "initial_extracted_sha256": "7ac5ecc45598f693b393cde75375eb704ee3552078bdd0048fcf19a27569891d"
+    },
+    {
+      "source": "tests/test_veighna_bridge.py",
+      "destination": "tests/test_veighna_bridge.py",
+      "reference_sha256": "0c082d55d7c944e1ca8df7bf10ea5d902cf0b05bd3f48dde5d3511a80f7ee16a",
+      "initial_extracted_sha256": "1f8b3b804a4ae9b37f3ffc0911c6fc0424ce9006fc300c1ae71504731605372c"
+    },
+    {
+      "source": "tests/test_rest_paper.py",
+      "destination": "tests/test_rest_paper.py",
+      "reference_sha256": "5ab63eead3236700e7be59c6049fc1c82fa79f374c2138f4f32cc1dc3e6c24b2",
+      "initial_extracted_sha256": "4ff8c66dcec3adc7139006f8b668dea368805bba27fc61a2e2fcede43ebf1ad4"
+    },
+    {
+      "source": "tests/test_paper_gateway.py",
+      "destination": "tests/test_paper_gateway.py",
+      "reference_sha256": "ee54355ee1bdf71a53a24d31d03885f39ba3fa52f3b27e54e3f18b4a77b403ca",
+      "initial_extracted_sha256": "6008f32064a66f59573d3a831046828aa4e1a7c59e76a21332a2afd6f0f8f6c7"
+    },
+    {
+      "source": "tests/test_paper_oauth_read.py",
+      "destination": "tests/test_paper_oauth_read.py",
+      "reference_sha256": "7a53ad97d942051bf51201cdfeb4190d862a6698405098a59910fd96ed940ba1",
+      "initial_extracted_sha256": "9a269353e103e6ea34c8d9c13369bebbfca048ff1c26c79a9a707716158f6b8d"
+    },
+    {
+      "source": "requirements-veighna.txt",
+      "destination": "requirements-reference.lock",
+      "reference_sha256": "0f7016c2c6a875e448c425abced7fd9f66c581af96371e8c0b2ee5b2355851c7",
+      "initial_extracted_sha256": "0f7016c2c6a875e448c425abced7fd9f66c581af96371e8c0b2ee5b2355851c7"
+    },
+    {
+      "source": "specs/VEIGHNA_MOOMOO_SYSTEM.md",
+      "destination": "docs/reference/VEIGHNA_MOOMOO_SYSTEM_0.2.4.md",
+      "reference_sha256": "fdab4c566aff262fa7566916e96519c056425a528660013477615d8e27c0eced",
+      "initial_extracted_sha256": "fdab4c566aff262fa7566916e96519c056425a528660013477615d8e27c0eced"
+    }
+  ],
+  "git_status_before": ""
+}

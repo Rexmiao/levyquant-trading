@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:trading-system:signal:1",
+  "title": "Trading System immutable five-minute rule decision v1",
+  "description": "No broker identity or credentials. Runtime validation additionally enforces chronology, finite numbers, a <=120s expiry (automatic dispatch still stops at 60s) and the decision hash. This signal does not authorize execution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "strategy_id", "strategy_version", "decision_id", "symbol", "timeframe", "currency", "bar_end", "available_at", "decision_at", "expires_at", "data_sha256", "model_sha256", "model_state", "score", "score_unit", "target_quantity", "target_unit"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "strategy_id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,159}$"},
+    "strategy_version": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,159}$"},
+    "decision_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "symbol": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,2})?$"},
+    "timeframe": {"const": "5m"},
+    "currency": {"const": "USD"},
+    "bar_end": {"$ref": "#/$defs/utc"},
+    "available_at": {"$ref": "#/$defs/utc"},
+    "decision_at": {"$ref": "#/$defs/utc"},
+    "expires_at": {"$ref": "#/$defs/utc"},
+    "data_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "model_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "model_state": {"enum": ["NOT_CONFIGURED", "FINGERPRINTED"]},
+    "score": {"type": "number"},
+    "score_unit": {"const": "within_session_historical_return_not_forecast"},
+    "target_quantity": {"type": "integer", "enum": [0, 1]},
+    "target_unit": {"const": "shares"}
+  },
+  "$defs": {
+    "utc": {"type": "string", "format": "date-time", "pattern": "Z$"}
+  }
+}

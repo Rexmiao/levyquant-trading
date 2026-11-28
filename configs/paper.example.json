@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "backend": "REST_sim_trade",
+  "account_id": "REPLACE_WITH_VERIFIED_US_PAPER_ID",
+  "authorization_confirmed": false,
+  "max_order_notional": 1000,
+  "auth": {
+    "type": "api_key",
+    "app_key": "REPLACE_LOCALLY_AFTER_PAPER_ONLY_AUTH_IS_SUPPORTED",
+    "algorithm": "Ed25519",
+    "private_key_file": "C:\\Users\\YOUR_USER\\AppData\\Local\\TradingSystem\\private-key.pem"
+  }
+}
+

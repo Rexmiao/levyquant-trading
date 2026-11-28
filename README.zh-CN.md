@@ -1,0 +1,197 @@
+# LevyQuant Trading System
+
+[English](README.md) · **简体中文**
+
+一个运行在你自己电脑上的美股交易后台，连接 moomoo 的**模拟**账户。它采集五分钟 K 线、生成信号、执行风控限额、下单，并把每一张订单与券商逐一对账。
+
+这个项目是为了让人能照着做：代码、规格和验证记录全部公开，你可以用自己的模拟账户搭出同样的系统。你的账户、账本、行情和凭据始终留在你自己的电脑上。
+
+> **状态：早期，仅限模拟盘。** 实盘（真钱）交易没有实现。到目前为止，在真实模拟账户上验收过的下单行为只有一项：在休市日下一张限价单、读回、撤销。成交、卖出、止损和完整的一个交易日都只做过离线测试。见[已验证的范围](#已验证的范围)。
+
+本项目与 moomoo、富途、VeighNa 项目没有关联，也未获其认可；这些名称归各自所有者所有。这是用于学习和研究的软件，按现状提供。本项目的任何内容都不构成投资建议。
+
+## 它能做什么
+
+- **三种运行方式**，底下是同一个策略引擎：
+  - `ALERT_ONLY`（只提醒）：只记录"本来会怎么做"，什么都不发。
+  - `CONFIRM_BEFORE_SEND`（半自动）：显示确切的订单内容，等你确认。策略订单须在该五分钟 K 线结束后 120 秒内确认，用 `confirm` 加上 `status` 显示的提案编号。票据当天任何时候都可以用 `ticket-confirm` 确认，确认后盯盘循环有 120 秒把它发出。
+  - `AUTO_EXECUTE`（全自动）：自行发出。
+- **订单票据**，用于你自己决定的订单：限价、止损、止损限价、跟踪止损、跟踪止损限价。
+- **限额由你给出，没有默认值**：每单股数、每张买单的美元上限、同时在途的订单数，都来自你写的一个文件。策略订单另受两项内置限制：单个持仓不超过账户净值的 20%，下单后现金不低于净值的 20%。
+- **先记账后下单**：盯盘循环发出的每张订单都先写入本机账本，再调用券商。（`paper-accept` 的那一张测试订单例外，它不写入账本。）不会重复发送。结果未知的订单会阻止后续发送，直到对账查明。
+- **只管自己的仓位**：它最多卖出自己买入的股数，不是它创建的订单一律不碰。同一只股票无法区分是谁买的，所以程序在交易的股票，请不要再手工买卖。
+- **收盘前**：盯盘循环带着模拟盘后端运行时，会在收盘前最后 5 分钟撤掉自己未成交的订单，并写一份当日报告。那段时间盯盘循环没在运行的话，什么都不会撤，也不会有报告：请自己到客户端里查看，因为程序不能指望订单在券商那里自动过期。
+
+### 需要知道的限制
+
+- 模拟账户原生只支持限价单和市价单。止损和跟踪止损是**合成订单**：由本程序盯着报价，条件满足时再发一张限价单。它们不挂在券商那里，所以程序或行情没在运行时不提供任何保护。出现这种情况时，程序会在票据上写明。
+- 它不快。信号来自已走完的五分钟 K 线，止损约每 5 秒检查一次，下一张单需要几秒。适合分钟级及更慢的策略。
+- 目前系统同一时间只能有一张订单在途。
+- 尚未提供：市价票据、盘前盘后票据、括号单与 OCO、收盘前平仓、期权、卖空。
+- 内置一个策略：五分钟当日动量规则。
+
+## 整体结构
+
+```
+你的电脑                                          moomoo
+┌───────────────────────────────────────────┐   ┌─────────────────┐
+│ 盯盘循环（watch）                          │   │                 │
+│  K 线 → 信号 → 风控检查 → 下单             │──▶│    模拟账户      │
+│  票据、止损、对账、每日报告                 │◀──│                 │
+│                                           │   └─────────────────┘
+│ 账本（SQLite）、行情快照、报告              │      经由 moomoo 官方
+│ 放在任何云同步文件夹之外                    │      命令行工具
+└───────────────────────────────────────────┘
+```
+
+订单经过 [VeighNa](https://www.vnpy.com/) 的订单管理和 moomoo 官方命令行工具。本程序只用一组固定的、列入白名单的命令调用该工具，其他命令一律拒绝启动。
+
+## 安装
+
+要求：Windows、Python 3.12、一个开通了美股模拟交易的 moomoo 账户，并已安装 moomoo 官方命令行工具。示例为 PowerShell。
+
+```powershell
+python -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -c requirements.lock -e '.[veighna,test]'
+
+# 账本、行情和报告放在这里。请使用本机上没有被 Dropbox、OneDrive
+# 之类同步的文件夹：被同步的 SQLite 文件会损坏。
+$env:TRADING_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA 'TradingSystem\runtime'
+
+& $py -m pytest          # 离线测试；不联网，不连券商
+& $py -m trading_system doctor
+```
+
+### 登录时不授予任何实盘权限
+
+由你本人用官方工具登录：`& "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe" auth login`（工具在 PATH 里时可直接写 `moomoo auth login`）。在授权页上：
+
+- **取消两项交易权限的勾选**，并且
+- **不选择任何账户**。
+
+只保留行情权限。之后用 `auth status` 核对：没有交易权限，没有绑定账户。这样的登录仍然可以读取模拟账户、下模拟单和撤单。这是 2026 年 11 月用官方工具 v0.6.0 实测到的行为，是观察结果，不是 moomoo 的承诺，以后可能变化。
+
+本程序在读取任何数据之前、以及每次下单和撤单之前，都会运行该工具自带的状态命令；登录信息里一旦带有交易权限或绑定了账户就停止。这是工具在本机的报告，不是向服务器核实。本程序从不替你登录，也从不读取令牌。
+
+### 核对连接（只读）
+
+```powershell
+$cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
+
+# 模拟账户的摘要：不含账户号，不含金额，不下任何单
+& $py -m trading_system --paper-cli $cli paper-discover
+
+# 某一时刻的真实五分钟 K 线；不写账本、不读账户、不下单
+# （读到的 K 线会保存在运行目录的 snapshots\ 下）
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR --paper-cli $cli --symbols NVDA --benchmark SPY market-check
+```
+
+### 亲自验收执行路径
+
+这一步会在你的模拟账户上**下一张真实的订单**：买入 1 股、限价 1.00 美元，这个价格不可能成交；随后读回并撤销。请亲手运行一次。在它于你的电脑上、对你的模拟账户通过之前，下单入口保持关闭：所有检查通过且测试订单确认撤销后，它会写下一份小的本机记录，此后 `--backend CLI_sim_trade` 才会创建适配器。没有任何参数或设置能打开它。这份记录放在你本机的用户目录里，在仓库之外。里面存的是账户号的哈希值，不是账户号本身，但仍请把它当作私密文件，不要分享。
+
+```powershell
+& $py -m trading_system --paper-cli $cli paper-accept
+```
+
+## 使用
+
+### 1. 写下你的限额
+
+订单票据没有默认限额。把你自己的数值写进一个 JSON 文件，放在仓库之外：
+
+```json
+{"strategy_id": "rth_momentum6", "max_quantity_per_order": 1, "max_notional_per_order": "1000",
+ "max_working_orders": 1, "flatten_before_close": false, "order_quantity": 1}
+```
+
+`order_quantity` 是策略每次交易的股数。`flatten_before_close` 目前只能是 `false`。不提供限额文件时，程序按每单 1 股、1000 美元上限运行，并且不接受票据。
+
+### 2. 启动盯盘循环
+
+先用 `ALERT_ONLY`。它采集 K 线、记录信号，不发任何订单。（按下面的参数，启动时会读取一次模拟账户列表以选定账户。）
+
+```powershell
+$common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--policy', 'C:\path\to\limits.json',
+            '--symbols', 'NVDA', '--benchmark', 'SPY', '--environment', 'BROKER_PAPER', '--backend', 'CLI_sim_trade')
+
+& $py -m trading_system @common --mode ALERT_ONLY watch
+```
+
+`watch` 在前台运行，直到你停止它。它不安装任何服务或计划任务。准备好下单时，用 `--mode CONFIRM_BEFORE_SEND` 重新启动。
+
+### 3. 在第二个终端里给它下指令
+
+这些命令只写本机账本。**把已确认的票据发到模拟账户的，是那个正在运行的盯盘循环。**
+
+票据要求盯盘循环已用 `CONFIRM_BEFORE_SEND` 重新启动。模式还是 `ALERT_ONLY` 时记录的票据会被标为 `ALERT_ONLY_NOT_ACTIVE`，以后也无法确认，切换模式后需要重新创建。
+
+```powershell
+# 新开的终端里没有上面那些变量。先进入仓库目录，重新设置：
+$py = '.\.venv\Scripts\python.exe'
+$cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
+$env:TRADING_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA 'TradingSystem\runtime'
+$common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--policy', 'C:\path\to\limits.json',
+            '--symbols', 'NVDA', '--benchmark', 'SPY', '--environment', 'BROKER_PAPER', '--backend', 'CLI_sim_trade')
+
+# 记录一张限价买单。CONFIRM_BEFORE_SEND 模式下，确认之前什么都不发。
+# （AUTO_EXECUTE 模式下票据会立即被确认，由盯盘循环发出。）
+& $py -m trading_system @common ticket --symbol AMD --side BUY --quantity 1 --type LIMIT --limit-price 100.00 --max-notional 150
+
+# 回复里有确切的订单文字和一个 ticket_id。用这个编号确认：
+& $py -m trading_system @common ticket-confirm 'TICKET_ID'
+
+# 跟踪止损：从你确认之后见到的最高价回落 2 美元时卖出 1 股。
+# 它同样要用 ticket-confirm 确认后才开始盯盘，并且只卖本系统自己买入的股票。
+& $py -m trading_system @common ticket --symbol AMD --side SELL --quantity 1 --type TRAILING_STOP --trail-type AMOUNT --trail-value 2 --max-notional 500
+
+& $py -m trading_system @common tickets            # 列出票据及其状态
+& $py -m trading_system @common ticket-cancel 'TICKET_ID'
+& $py -m trading_system @common status
+& $py -m trading_system @common pause              # 停止新订单；不撤任何单。暂停期间已生效的止损不会触发
+& $py -m trading_system @common resume
+```
+
+票据只在创建当天有效。策略管理的股票代码（`--symbols`）不接受买入票据；这类股票的卖出票据可以，用它来给策略买入的股票加止损。
+
+### 输出在哪里
+
+- 每条命令把结果以 JSON 打印出来。
+- 运行目录里有 `journal.sqlite3`（账本：信号、订单、成交、票据、审计）、`snapshots\`（行情）和 `reports\close-日期.txt`（每日报告）。
+- 程序发出的订单也会出现在 moomoo 客户端的模拟账户里。
+
+### 不连券商先试一试
+
+```powershell
+& $py -m trading_system.demo                               # 对着假券商走完整个流程
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR shadow-replay --source synthetic   # 独立的回放，标记为合成数据
+```
+
+## 已验证的范围
+
+三类证据分开记录。细节和日期见[验证记录](docs/VALIDATION.md)。
+
+| | 内容 |
+| --- | --- |
+| **在真实模拟账户上验收过** | 账户的只读对账。一张 1 股限价买单被受理、读回并撤销。读取了过去一个交易日的真实五分钟 K 线。 |
+| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 687 项测试。 |
+| **哪里都还没有验证** | 交易时段内的行为：正在形成的 K 线如何标注、报价是否新到足以据此行动、任何方式下完整运行一天。 |
+
+离线测试通过，不代表真实服务的行为相同。在你自己的模拟账户上验收之前，请把每一项"只做过离线测试"都当作未经证实。
+
+## 哪些东西留在你的电脑上
+
+不要提交或上传：运行目录、账本、行情数据、你的限额文件、真实配置文件、凭据或令牌。`.gitignore` 排除了常见的位置，但最好一开始就把它们放在仓库之外。公开的只有代码、测试和文档。
+
+## 文档
+
+- [规格](SPEC.md)：已实现和未实现的范围，以及代码遵守的规则。
+- [路线图](docs/ROADMAP.md)：目标、原生与合成订单类型、分步计划。
+- [验证记录](docs/VALIDATION.md)：每一次测试运行和每一次对真实服务的核对。
+- [认证笔记](docs/AUTH_RESEARCH.md) 与 [moomoo 接口笔记](docs/MOOMOO_REST_API.md)：工作笔记，不是契约；以 moomoo 官方文档为准。
+- [信号协议](specs/signal.schema.json)：信号消息的字段和单位。
+
+## 许可证
+
+[MIT](LICENSE)。执行核心的一部分取自同一作者的 Alpha Trading Lab 项目，来源提交和文件哈希记录在 [docs/REFERENCE_BASELINE.json](docs/REFERENCE_BASELINE.json)。第三方软件包沿用各自的许可证。

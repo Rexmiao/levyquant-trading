@@ -1,0 +1,59 @@
+.venv/
+state/
+data/
+runs/
+dist/
+build/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+.env.*
+*.pem
+*.key
+*.dpapi
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.csv
+*.parquet
+*.feather
+*.arrow
+.streamlit/secrets.toml
+.agents/
+.codex/
+.aws/
+
+# Runtime output, if a runtime directory is ever placed inside the repository
+snapshots/
+reports/
+journal*
+*.jsonl
+test-results*.xml
+
+# Real configuration and limits: only the examples are published
+configs/*.json
+!configs/*.example.json
+policy*.json
+*limits*.json
+private/
+
+# Credentials in other formats
+*.pfx
+*.p12
+*token*
+*credential*
+*secret*
+
+# Notes for assistants and private drafts: kept on the owner's machine
+.claude/
+CLAUDE.md
+docs/HANDOVER_CODEX.md
+docs/SUPPORT_QUESTIONS.md
+
+# Frozen private snapshot of the source specification: provenance stays in
+# docs/REFERENCE_BASELINE.json, the file itself is not published
+docs/reference/VEIGHNA_MOOMOO_SYSTEM_0.2.4.md

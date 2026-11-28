@@ -1,0 +1,300 @@
+"""Explicit foreground commands for the local/private coordinator."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import replace
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import sys
+
+TradingRuntime = None  # Optional injected coordinator for offline boundary tests.
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+
+def parser():
+    result = argparse.ArgumentParser(description="Local capture/strategy/paper pilot; LIVE unavailable.")
+    result.add_argument("--runtime-dir", default=None, help="Explicit non-synced absolute directory, or TRADING_RUNTIME_DIR")
+    result.add_argument("--symbols", default="NVDA", help="Comma-separated stocks; benchmark is separate")
+    result.add_argument("--benchmark", default="SPY")
+    result.add_argument("--mode", choices=["ALERT_ONLY", "CONFIRM_BEFORE_SEND", "AUTO_EXECUTE"])
+    result.add_argument("--environment", choices=["NONE", "SHADOW", "BROKER_PAPER"])
+    result.add_argument("--account-scope", default=None, help="Retain saved scope unless explicitly changed")
+    result.add_argument("--paper-account-id", help="Opaque REST paper ID is preserved as text; no implicit SDK-ID conversion")
+    result.add_argument("--backend", choices=["REST_sim_trade", "CLI_sim_trade"],
+                        help="Explicit paper-only backend; default loads no authentication. CLI_sim_trade uses --paper-cli")
+    result.add_argument("--paper-config", help="Explicit private REST paper configuration; no login/keyring discovery")
+    result.add_argument("--paper-cli", help="Explicit path of the official moomoo CLI for read-only paper discovery, or TRADING_PAPER_CLI")
+    result.add_argument("--policy", help="JSON file with your limits for the strategy (shares and USD per order, working orders, "
+                                         "stop handling). Without it the system trades one share with a 1000 USD limit and takes no tickets")
+    commands = result.add_subparsers(dest="command", required=True)
+    commands.add_parser("paper-discover", help="Read-only US paper reconciliation through the official CLI; refuses any token with trade permission")
+    accept = commands.add_parser("paper-accept", help="Supervised check on the real paper account: places ONE 1-share buy at 1.00 USD "
+                                                      "that cannot fill, reads it back and cancels it. Run it yourself, never automatically")
+    accept.add_argument("--symbol", default="SPY", choices=["SPY", "QQQ"],
+                        help="Only symbols far above 1 USD, so the 1.00 limit buy can never fill")
+    ticket = commands.add_parser("ticket", help="Record one order of your own (limit, stop, stop-limit, trailing stop). "
+                                                "Nothing is sent or armed until you confirm it with ticket-confirm")
+    ticket.add_argument("--symbol", dest="ticket_symbol", required=True)
+    ticket.add_argument("--side", choices=["BUY", "SELL"], required=True)
+    ticket.add_argument("--quantity", type=int, required=True)
+    ticket.add_argument("--type", dest="order_type", required=True,
+                        choices=["LIMIT", "STOP", "STOP_LIMIT", "TRAILING_STOP", "TRAILING_STOP_LIMIT"])
+    ticket.add_argument("--max-notional", required=True, help="Most this order may cost in USD, as text such as 1500")
+    for flag in ("--limit-price", "--stop-price", "--trail-value", "--limit-offset"):
+        ticket.add_argument(flag)
+    ticket.add_argument("--trail-type", choices=["AMOUNT", "PERCENT"])
+    for name, text in (("ticket-confirm", "Confirm a recorded ticket: a limit order is then sent by the watch loop, a stop starts watching quotes"),
+                       ("ticket-cancel", "Withdraw a ticket that has not reached the broker")):
+        sub = commands.add_parser(name, help=text)
+        sub.add_argument("ticket_id")
+    commands.add_parser("tickets", help="List recent tickets and their state")
+    check = commands.add_parser("market-check", help="Read-only: fetch real 5-minute bars through the official CLI for one moment "
+                                                     "and report coverage. No journal entry, no account access, no order")
+    check.add_argument("--as-of", help="UTC moment such as 2026-11-27T17:00:10Z; default is now. Only the most recent session "
+                                       "is fully inside the 100 bars the CLI returns, so an older moment reports HISTORY_WINDOW_TOO_SHORT")
+    resolve = commands.add_parser("resolve-missing", help="State, after checking in the app, that an own order no longer listed ended "
+                                                          "with no further fill; sends nothing to the broker")
+    resolve.add_argument("client_id")
+    commands.add_parser("doctor", help="Offline dependency and authentication readiness; no runtime or credentials")
+    commands.add_parser("auth-status", help="Static paper-authorization evidence checklist; no login, credentials or requests")
+    commands.add_parser("capture-once")
+    commands.add_parser("status")
+    commands.add_parser("reconcile", help="Read/recover owned paper order state; never dispatch old proposals")
+    watch = commands.add_parser("watch", help="Foreground loop only; no service or scheduled task is installed")
+    watch.add_argument("--max-cycles", type=int)
+    confirmation = commands.add_parser("confirm")
+    confirmation.add_argument("proposal_id")
+    cancellation = commands.add_parser("cancel", help="Cancel one owned client_id through VeighNa; acknowledgement requires reconciliation")
+    cancellation.add_argument("client_id")
+    pause = commands.add_parser("pause", help="Stop new submissions; does not cancel or flatten")
+    pause.add_argument("--reason", default="operator pause")
+    commands.add_parser("resume", help="Resume new signals only; never dispatch old alerts")
+    replay = commands.add_parser("shadow-replay", help="Separate nonpersistent local VeighNa replay")
+    replay.add_argument("--source", choices=["moomoo", "synthetic"], required=True)
+    replay.add_argument("--csv", help="Explicit real CSV path; required with --source moomoo")
+    replay.add_argument("--output", help="Explicit local JSON output path; never uploaded")
+    return result
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    if args.command == "doctor":
+        from trading_system.diagnostics import doctor
+        print(json.dumps(doctor(), ensure_ascii=False, indent=2, allow_nan=False))
+        return 0
+    if args.command == "auth-status":
+        from trading_system.auth_contract import auth_status
+        print(json.dumps(auth_status(), ensure_ascii=False, indent=2, allow_nan=False))
+        return 0
+    if args.command == "paper-discover":
+        from trading_system.cli_paper_read import configured_executable, read_only_cli_discovery
+        value = read_only_cli_discovery(configured_executable(args.paper_cli))
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] == "PAPER_READ_ONLY_RECONCILED" else 1
+    if args.command == "paper-accept":
+        from trading_system.cli_paper_exec import supervised_acceptance
+        from trading_system.cli_paper_read import configured_executable
+        executable = configured_executable(args.paper_cli)
+        if not executable:
+            value = {"status": "NOT_CONFIGURED", "orders_placed": 0,
+                     "reason": "Pass --paper-cli or set TRADING_PAPER_CLI to the official moomoo CLI path."}
+        else:
+            value = supervised_acceptance(executable, symbol=args.symbol)
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] == "ACCEPTED" else 1
+    if args.command == "market-check":
+        from datetime import datetime, timezone
+        from trading_system.cli_marketdata import market_check
+        from trading_system.cli_paper_read import configured_executable
+        from trading_system.runtime import resolve_runtime_dir
+        try:
+            moment = (datetime.fromisoformat(args.as_of.replace("Z", "+00:00")) if args.as_of else datetime.now(timezone.utc))
+            if moment.tzinfo is None:
+                raise ValueError("--as-of needs a time zone, for example a trailing Z.")
+            value = market_check(configured_executable(args.paper_cli), symbols=tuple(args.symbols.split(",")),
+                                 benchmark=args.benchmark, as_of=moment, runtime_dir=resolve_runtime_dir(args.runtime_dir))
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] == "BARS_READ" else 1
+    from trading_system.runtime import RuntimeConfig
+    runtime_type = globals().get("TradingRuntime")
+    if runtime_type is None:
+        from trading_system.runtime import TradingRuntime as runtime_type
+    try:
+        policy = None
+        if args.policy:
+            from trading_system.policy import StrategyPolicy
+            raw = Path(args.policy).read_bytes()
+            if len(raw) > 64 * 1024:
+                raise ValueError("The policy file is too large.")
+            policy = StrategyPolicy.from_dict(json.loads(raw.decode("utf-8-sig")))
+    except Exception as error:
+        print(json.dumps({"status": "FAILED", "error_type": type(error).__name__,
+                          "reason": "The policy file could not be read or is not valid: " + str(error)[:160]}))
+        return 1
+    try:
+        config = RuntimeConfig(runtime_dir=args.runtime_dir, symbols=tuple(args.symbols.split(",")),
+            benchmark=args.benchmark, automation_mode=args.mode, execution_environment=args.environment,
+            account_scope=args.account_scope, paper_account_id=args.paper_account_id, policy=policy,
+            close_lead_minutes=policy.close_lead_minutes if policy else 5)
+    except Exception as error:
+        print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}))
+        return 1
+    try:
+        if args.command == "shadow-replay":
+            # REPLAY never opens the active journal or reads its saved mode.
+            # It cannot bootstrap a paper adapter even if policy was AUTO.
+            value = _shadow_replay(args)
+            print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+            return 0
+        with ExitStack() as stack:
+            runtime = stack.enter_context(runtime_type(config))
+            # While a watch loop is running it owns the account. A confirmation from
+            # this second process is handed to that loop instead of dispatching here.
+            # With the official CLI configured, bars and quotes come from it, with the
+            # same quote-only token as paper trading. Otherwise the desktop source is used.
+            from trading_system.cli_paper_read import configured_executable as _configured_cli
+            official_cli = _configured_cli(args.paper_cli)
+            market_source = None
+            if official_cli and args.command in {"capture-once", "watch", "confirm"}:
+                from trading_system.cli_marketdata import OfficialCliMarketSource
+                market_source = OfficialCliMarketSource(official_cli)
+                if callable(getattr(runtime, "set_market_source", None)):
+                    runtime.set_market_source(market_source)
+            queue_confirmation = args.command == "confirm" and getattr(runtime, "_watch_alive", lambda: False)()
+            can_configure = (args.command in {"capture-once", "watch", "confirm", "reconcile", "cancel", "resolve-missing"}
+                             and not queue_confirmation)
+            if can_configure and args.paper_config and not args.backend:
+                raise ValueError("--paper-config requires an explicit --backend REST_sim_trade.")
+            if can_configure and args.backend == "CLI_sim_trade":
+                if runtime.policy()["environment"] != "BROKER_PAPER":
+                    raise ValueError("An explicit BROKER_PAPER environment is required before configuring a backend.")
+                for stored in runtime.db.execute("SELECT payload FROM broker_states"):
+                    if json.loads(stored["payload"]).get("backend") != args.backend:
+                        raise ValueError("Saved backend differs; no implicit account migration is permitted.")
+                from trading_system.cli_paper_exec import build_cli_paper_adapter
+                from trading_system.cli_paper_read import configured_executable
+                from trading_system.marketdata import make_quote_provider
+                # The per-order limits come from the user's policy file; without one, one share and 1000 USD.
+                adapter = build_cli_paper_adapter(configured_executable(args.paper_cli),
+                    max_order_notional=float(policy.max_notional_per_order) if policy else 1000)
+                if getattr(adapter, "status", "NOT_CONFIGURED") in {"READY", "SUBMISSION_UNKNOWN"}:
+                    if args.paper_account_id is not None and args.paper_account_id != adapter.account_id:
+                        raise ValueError("The given paper ID does not match the account selected through the official CLI.")
+                    # This backend has no broker-side order duration, so the runtime must manage it.
+                    runtime.config = replace(runtime.config, paper_account_id=adapter.account_id, manage_order_expiry=True)
+                    runtime.bind_paper_adapter(adapter, make_quote_provider(runtime_dir=runtime.runtime_dir, source=market_source))
+                    from trading_system.paper_gateway import PaperGatewaySession
+                    session = stack.enter_context(PaperGatewaySession(runtime_dir=runtime.runtime_dir / "veighna-paper", adapter=adapter,
+                        max_shares=policy.max_quantity_per_order if policy else 1))
+                    runtime.order_dispatcher = session
+                else:
+                    runtime.paper_adapter = adapter
+            elif can_configure and args.backend:
+                if runtime.policy()["environment"] != "BROKER_PAPER":
+                    raise ValueError("An explicit BROKER_PAPER environment is required before configuring a backend.")
+                for stored in runtime.db.execute("SELECT payload FROM broker_states"):
+                    saved = json.loads(stored["payload"])
+                    if saved.get("backend") != args.backend:
+                        raise ValueError("Saved backend differs; no implicit SDK/REST account migration is permitted.")
+                from trading_system.marketdata import make_quote_provider
+                from trading_system.rest_transport import build_rest_paper_adapter
+                provider = make_quote_provider(runtime_dir=runtime.runtime_dir, source=market_source)
+                adapter = build_rest_paper_adapter(backend=args.backend, config_path=args.paper_config,
+                    quote_provider=provider, persist_state=None)
+                if getattr(adapter, "status", "NOT_CONFIGURED") in {"READY", "SUBMISSION_UNKNOWN"}:
+                    if args.paper_account_id is not None and args.paper_account_id != adapter.account_id:
+                        raise ValueError("CLI paper ID does not match the explicitly configured REST account string.")
+                    runtime.config = replace(runtime.config, paper_account_id=adapter.account_id)
+                    runtime.bind_paper_adapter(adapter, provider)
+                    from trading_system.paper_gateway import PaperGatewaySession
+                    session = stack.enter_context(PaperGatewaySession(runtime_dir=runtime.runtime_dir / "veighna-paper", adapter=adapter))
+                    runtime.order_dispatcher = session
+                else:
+                    runtime.paper_adapter = adapter
+            if args.command == "capture-once":
+                value = runtime.capture_once()
+            elif args.command == "status":
+                value = runtime.status()
+            elif args.command == "reconcile":
+                value = runtime.reconcile()
+            elif args.command == "watch":
+                value = runtime.watch(max_cycles=args.max_cycles)
+            elif args.command == "confirm":
+                value = (runtime.request_confirmation(args.proposal_id) if queue_confirmation
+                         else runtime.confirm(args.proposal_id))
+            elif args.command == "resolve-missing":
+                value = runtime.resolve_missing(args.client_id)
+            elif args.command == "ticket":
+                fields = {"symbol": args.ticket_symbol, "side": args.side, "quantity": args.quantity,
+                          "order_type": args.order_type, "max_notional": args.max_notional}
+                for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset"):
+                    if getattr(args, name) is not None:
+                        fields[name] = getattr(args, name)
+                value = runtime.desk.submit(fields)
+            elif args.command == "ticket-confirm":
+                value = runtime.desk.confirm(args.ticket_id)
+            elif args.command == "ticket-cancel":
+                value = runtime.desk.cancel(args.ticket_id)
+            elif args.command == "tickets":
+                value = {"status": "OK", "tickets": runtime.desk.list()}
+            elif args.command == "cancel":
+                value = runtime.cancel(args.client_id)
+            elif args.command == "pause":
+                value = runtime.pause(args.reason)
+            elif args.command == "resume":
+                value = runtime.resume()
+            # Say why the paper backend is not available, instead of a bare NOT_CONFIGURED.
+            backend = getattr(runtime, "paper_adapter", None)
+            reason = getattr(backend, "reason", None)
+            if isinstance(value, dict) and isinstance(reason, str) and getattr(backend, "status", None) == "NOT_CONFIGURED":
+                value = {**value, "paper_backend_reason": reason}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0
+    except KeyboardInterrupt:
+        print(json.dumps({"status": "STOPPED", "cancelled": False, "flattened": False}))
+        return 0
+    except Exception as error:
+        print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}))
+        return 1
+
+
+def _shadow_replay(args):
+    from trading_system.replay import make_synthetic_intraday_prices, parse_intraday_csv
+    from trading_system.veighna_bridge import run_shadow_replay
+    from trading_system.runtime import resolve_runtime_dir
+    directory = resolve_runtime_dir(args.runtime_dir)
+    if args.source == "moomoo":
+        if not args.csv:
+            raise ValueError("--source moomoo requires an explicit --csv; no synthetic fallback.")
+        path = Path(args.csv)
+        if path.stat().st_size > 8*1024*1024:
+            raise ValueError("Intraday CSV exceeds 8 MiB.")
+        bars = parse_intraday_csv(path.read_bytes(), benchmark=args.benchmark)
+        benchmark = args.benchmark
+    else:
+        if args.csv:
+            raise ValueError("Synthetic replay must not label a supplied CSV as generated data.")
+        bars = make_synthetic_intraday_prices()
+        benchmark = "BENCH"
+    value = run_shadow_replay(bars, runtime_dir=directory / "veighna-replay", benchmark=benchmark, source=args.source)
+    if args.output:
+        output = Path(args.output).resolve()
+        if any("dropbox" in part.casefold() for part in output.parts):
+            raise ValueError("Execution reports belong in the non-synced runtime directory.")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        value = {"status": value["status"], "source": value["source"], "execution_environment": "SHADOW",
+                 "orders": len(value["orders"]), "trades": len(value["trades"]), "reconciliation": value["reconciliation"]}
+    return value
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

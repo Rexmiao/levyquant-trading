@@ -1,0 +1,199 @@
+# LevyQuant Trading System
+
+**English** · [简体中文](README.zh-CN.md)
+
+A local trading back end for US stocks that runs on your own computer and connects to a moomoo **paper** (simulated) account. It captures 5-minute bars, produces signals, applies risk limits, sends orders, and reconciles every order against the broker.
+
+It is built to be followed: the code, the specification and the validation record are public so that you can set up the same system with your own paper account. Your account, ledger, market data and credentials never leave your machine.
+
+> **Status: early, paper trading only.** Live (real-money) trading is not implemented. On a real paper account the only order activity accepted so far is one limit order placed, read back and cancelled, on a day the market was closed. Fills, sells, stops and a full trading day have been tested offline only. See [what is verified](#what-is-verified).
+
+Not affiliated with or endorsed by moomoo, Futu or the VeighNa project; those names belong to their owners. This is software for learning and research, provided as is. Nothing here is investment advice.
+
+## What it does
+
+- **Three ways to run**, with the same strategy engine underneath:
+  - `ALERT_ONLY`: records what it would have done. Sends nothing.
+  - `CONFIRM_BEFORE_SEND`: shows the exact order and waits for you to confirm it. A strategy order must be confirmed within 120 seconds of the end of its 5-minute bar, with `confirm` and the proposal id that `status` shows. A ticket can be confirmed any time that day with `ticket-confirm`; the watch loop then has 120 seconds to send it.
+  - `AUTO_EXECUTE`: sends on its own.
+- **Order tickets** for orders you decide yourself: limit, stop, stop-limit, trailing stop, trailing stop-limit.
+- **Your limits, not defaults**: shares per order, USD per buy order, number of working orders. They come from a file you write. Strategy orders are also held to two built-in limits: a position of at most 20% of account equity, and 20% of equity kept in cash.
+- **Journal first**: every order the watch loop sends is written to a local ledger before the broker is called. (The single `paper-accept` test order is the exception: it is not written to the ledger.) Nothing is sent twice. An order with an unknown outcome blocks further sending until it is reconciled.
+- **Only its own positions**: it sells at most the number of shares it bought itself, and never touches orders it did not create. Shares of one symbol are interchangeable, so do not trade by hand a symbol the program also trades.
+- **End of day**: while `watch` is running with the paper backend, it cancels its own unfilled orders in the last 5 minutes before the close and writes a daily report (in Chinese). If `watch` is not running then, nothing is cancelled and no report is written: check the app yourself, because the program cannot rely on the order expiring at the broker.
+
+### Limits you should know
+
+- The paper account natively supports limit and market orders only. Stops and trailing stops are **synthetic**: this program watches quotes and sends a limit order when the trigger fires. They do not rest at the broker, so they protect nothing while the program or its quotes are not running. The program says so on the ticket when that happens.
+- It is not fast. Signals come from completed 5-minute bars, stops are checked about every 5 seconds, and placing one order takes a few seconds. It suits minute-level and slower strategies.
+- One order of the system can be working at a time for now.
+- Not available yet: market-order tickets, extended-hours tickets, bracket and OCO orders, flattening positions before the close, options, short selling.
+- One strategy is included: a 5-minute intraday momentum rule.
+
+## How it fits together
+
+```
+your computer                                    moomoo
+┌───────────────────────────────────────────┐   ┌─────────────────┐
+│ watch loop                                │   │                 │
+│  bars → signal → risk checks → order      │──▶│  paper account  │
+│  tickets, stops, reconcile, daily report  │◀──│                 │
+│                                           │   └─────────────────┘
+│ ledger (SQLite), snapshots, reports       │      through the official
+│ kept outside any cloud-synced folder      │      moomoo command-line tool
+└───────────────────────────────────────────┘
+```
+
+Orders go through [VeighNa](https://www.vnpy.com/)'s order management and the official `moomoo` command-line tool. The program runs that tool with a fixed, allow-listed set of commands and refuses to start any other.
+
+## Set up
+
+Requirements: Windows, Python 3.12, a moomoo account with US paper trading, and the official `moomoo` command-line tool installed. Examples are PowerShell.
+
+```powershell
+python -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -c requirements.lock -e '.[veighna,test]'
+
+# The ledger, market data and reports live here. Use a local folder that is
+# NOT synced by Dropbox, OneDrive or similar: a synced SQLite file gets corrupted.
+$env:TRADING_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA 'TradingSystem\runtime'
+
+& $py -m pytest          # offline tests; no network, no broker
+& $py -m trading_system doctor
+```
+
+### Sign in without granting anything live
+
+Sign in yourself with the official tool: `& "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe" auth login` (or just `moomoo auth login` if the tool is on your PATH). On the consent page:
+
+- **untick both trading permissions**, and
+- **do not select any account**.
+
+Leave only the market-data permissions. Afterwards `auth status` should show no trading permission and no account. With such a sign-in the tool can still read the paper account and place and cancel paper orders. That is what was observed with the official tool v0.6.0 in November 2026; it is an observation, not a commitment by moomoo, and it may change.
+
+This program runs the tool's own status command before it reads anything, and again before every order and cancel, and stops if the sign-in reports a trading permission or a bound account. That is the tool's local report, not a check with the server. The program never signs in for you and never reads the token.
+
+### Check the connection (read-only)
+
+```powershell
+$cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
+
+# Summary of your paper account: no account number, no amounts, nothing placed
+& $py -m trading_system --paper-cli $cli paper-discover
+
+# Real 5-minute bars for one moment; no ledger entry, no account access, no order
+# (the bars it read are saved under snapshots\ in the runtime folder)
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR --paper-cli $cli --symbols NVDA --benchmark SPY market-check
+```
+
+### Accept the execution path yourself
+
+This places **one real order on your paper account**: buy 1 share at 1.00 USD, which cannot fill, then reads it back and cancels it. Run it once, by hand. The order path stays closed until it has passed on your computer for your paper account: when every check passes and the test order is confirmed cancelled, it writes a small local record and only then will `--backend CLI_sim_trade` create an adapter. No flag or setting opens it. The record is kept in your local user folder, outside the repository. It stores a hash of the account number, not the number itself, but treat the file as private and do not share it.
+
+```powershell
+& $py -m trading_system --paper-cli $cli paper-accept
+```
+
+## Use it
+
+### 1. Write your limits
+
+There are no default limits for tickets. Put your own numbers in a JSON file outside the repository:
+
+```json
+{"strategy_id": "rth_momentum6", "max_quantity_per_order": 1, "max_notional_per_order": "1000",
+ "max_working_orders": 1, "flatten_before_close": false, "order_quantity": 1}
+```
+
+`order_quantity` is how many shares the strategy trades each time. `flatten_before_close` must be `false` for now. Without a limits file the program trades one share with a 1000 USD limit and takes no tickets.
+
+### 2. Start the watch loop
+
+Start with `ALERT_ONLY`. It captures bars and records signals, and sends no order. (With the options below it reads your paper account list once at start, to select the account.)
+
+```powershell
+$common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--policy', 'C:\path\to\limits.json',
+            '--symbols', 'NVDA', '--benchmark', 'SPY', '--environment', 'BROKER_PAPER', '--backend', 'CLI_sim_trade')
+
+& $py -m trading_system @common --mode ALERT_ONLY watch
+```
+
+`watch` runs in the foreground until you stop it. It installs no service and no scheduled task. When you are ready for orders, restart it with `--mode CONFIRM_BEFORE_SEND`.
+
+### 3. Give it orders from a second terminal
+
+These commands only write to the local ledger. **The running watch loop is what sends a confirmed ticket to the paper account.**
+
+Tickets need the watch loop running in `CONFIRM_BEFORE_SEND`, so restart it in that mode first. A ticket recorded while the mode is `ALERT_ONLY` is marked `ALERT_ONLY_NOT_ACTIVE` and can never be confirmed; create it again after switching.
+
+```powershell
+# A new terminal knows none of the variables above. In the repository folder, set them again first:
+$py = '.\.venv\Scripts\python.exe'
+$cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
+$env:TRADING_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA 'TradingSystem\runtime'
+$common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--policy', 'C:\path\to\limits.json',
+            '--symbols', 'NVDA', '--benchmark', 'SPY', '--environment', 'BROKER_PAPER', '--backend', 'CLI_sim_trade')
+
+# Record a limit buy. In CONFIRM_BEFORE_SEND nothing is sent until you confirm it.
+# (In AUTO_EXECUTE a ticket is confirmed at once and the watch loop sends it.)
+& $py -m trading_system @common ticket --symbol AMD --side BUY --quantity 1 --type LIMIT --limit-price 100.00 --max-notional 150
+
+# The reply shows the exact order text and a ticket_id. Confirm it with that id:
+& $py -m trading_system @common ticket-confirm 'TICKET_ID'
+
+# A trailing stop: sell 1 share once the price falls 2 USD from the highest price seen after you confirm it.
+# It also needs ticket-confirm before it watches anything, and it only sells shares this system bought.
+& $py -m trading_system @common ticket --symbol AMD --side SELL --quantity 1 --type TRAILING_STOP --trail-type AMOUNT --trail-value 2 --max-notional 500
+
+& $py -m trading_system @common tickets            # list tickets and their state
+& $py -m trading_system @common ticket-cancel 'TICKET_ID'
+& $py -m trading_system @common status
+& $py -m trading_system @common pause              # stop new orders; cancels nothing. Armed stops do NOT fire while paused
+& $py -m trading_system @common resume
+```
+
+A ticket is valid on the day it was created. A buy ticket is refused for a symbol the strategy manages (`--symbols`); a sell ticket for such a symbol is allowed, which is how you put a stop on shares the strategy bought.
+
+### Where the output goes
+
+- Every command prints its result as JSON.
+- The runtime folder holds `journal.sqlite3` (the ledger: signals, orders, fills, tickets, audit), `snapshots\` (market data) and `reports\close-DATE.txt` (the daily report).
+- Orders the program sends also appear in the paper account in the moomoo app.
+
+### Try it without a broker
+
+```powershell
+& $py -m trading_system.demo                               # full loop against a fake broker
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR shadow-replay --source synthetic   # separate replay, marked synthetic
+```
+
+## What is verified
+
+Three kinds of evidence are kept apart. Details and dates are in the [validation record](docs/VALIDATION.md).
+
+| | What |
+| --- | --- |
+| **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 687 tests. |
+| **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
+
+Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.
+
+## What stays on your machine
+
+Never commit or upload: the runtime folder, the ledger, market data, your limits file, real configuration files, credentials or tokens. The `.gitignore` excludes the usual locations, but keep these outside the repository in the first place. Only the code, tests and documentation are public.
+
+## Documentation
+
+- [Specification](SPEC.md): what is implemented, what is not, and the rules the code follows. Chinese.
+- [Roadmap](docs/ROADMAP.md): goals, native and synthetic order types, the step-by-step plan. Chinese.
+- [Validation record](docs/VALIDATION.md): every test run and every check against the real service. Chinese.
+- [Authentication notes](docs/AUTH_RESEARCH.md) and [moomoo API notes](docs/MOOMOO_REST_API.md): working notes, not a contract; the official moomoo documentation is the authority.
+- [Signal schema](specs/signal.schema.json): the fields and units of a signal message.
+
+Most of the detailed documentation is currently in Chinese.
+
+## License
+
+[MIT](LICENSE). Parts of the execution core were extracted from the same author's Alpha Trading Lab project; the source commit and file hashes are recorded in [docs/REFERENCE_BASELINE.json](docs/REFERENCE_BASELINE.json). Third-party packages keep their own licenses.
