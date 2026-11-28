@@ -21,6 +21,7 @@ from tests.test_cli_paper_exec import ACCOUNT, META
 HELPERS = runpy.run_path(str(Path(__file__).with_name("test_execution_runtime.py")))
 CALL = "SPY240405C500000"                                   # the helper clock is 2024-03-11: 25 days to expiry
 CONTRACT = OptionContract.parse_symbol(CALL)
+TODAY = date(2024, 3, 11)
 OPTION_LIMITS = dict(allowed_underlyings=["SPY"], penny_increment_underlyings=["SPY"], max_contracts_per_order=2, max_open_contracts=3,
                      max_premium_per_order="600", max_total_premium_at_risk="1000", min_days_to_expiry=5, max_days_to_expiry=60,
                      no_open_within_days_of_expiry=2, max_spread_fraction="0.2", min_bid="0.10", fee_reserve_per_contract="1",
@@ -145,7 +146,7 @@ def test_a_fill_is_booked_in_contracts_and_the_same_contracts_can_be_sold_to_clo
         own_contracts(runtime, adapter, broker, clock, 2)
         saved = json.loads(runtime.db.execute("SELECT payload FROM executions").fetchone()["payload"])
         assert (saved["instrument"], saved["multiplier"], saved["quantity"]) == ("OPTION", 100, 2)        # never booked as two shares
-        assert runtime.desk._option_book(adapter) == (2, Decimal("500.00"))
+        assert runtime.desk._option_book(adapter, TODAY) == (2, Decimal("500.00"))
         ticket_id = confirmed(runtime, {**SELL, "quantity": 2})
         assert tick(runtime, clock)["limit_orders_sent"] == 1
         assert broker.writes()[-1][:5] == ("sim", "order", "sell", "US." + CALL, "2") and broker.writes()[-1][8] == "US_OPTION"
@@ -153,7 +154,7 @@ def test_a_fill_is_booked_in_contracts_and_the_same_contracts_can_be_sold_to_clo
         broker.hold(CALL, 0)
         runtime.reconcile()
         runtime.reconcile()
-        assert adapter.owned_quantity(CALL) == 0 and runtime.desk._option_book(adapter) == (0, Decimal("0.00"))
+        assert adapter.owned_quantity(CALL) == 0 and runtime.desk._option_book(adapter, TODAY) == (0, Decimal("0.00"))
         trades = session.main.get_all_trades()
         assert sorted(trade.offset.name for trade in trades) == ["CLOSE", "OPEN"]
 
@@ -176,7 +177,8 @@ def test_a_sell_beyond_what_the_system_bought_is_refused_and_nothing_is_sent(tmp
     ({"symbol": "QQQ240405C440000"}, "OPTION_UNDERLYING_NOT_ALLOWED"), ({"symbol": "SPX240405C5000000"}, "INDEX_OPTIONS_NOT_SUPPORTED"),
     ({"symbol": "SPY240312C500000"}, "EXPIRY_OUTSIDE_POLICY"), ({"symbol": "SPY240621C500000"}, "EXPIRY_OUTSIDE_POLICY"),
     ({"limit_price": "7.00", "max_notional": "800"}, "PREMIUM_EXCEEDS_POLICY"), ({"max_notional": "100"}, "NOTIONAL_EXCEEDS_CAP"),
-    ({"limit_price": "2.505"}, None), ({"order_type": "STOP", "limit_price": None, "stop_price": "2.00"}, None),
+    ({"limit_price": "2.505"}, None), ({"limit_price": "2.500"}, "OPTION_PRICE_TOO_MANY_DECIMALS"),
+    ({"side": "SELL", "open_close": "CLOSE", "quantity": 3, "max_notional": "800"}, "CONTRACTS_EXCEED_POLICY"), ({"order_type": "STOP", "limit_price": None, "stop_price": "2.00"}, None),
     ({"symbol": "SPY"}, "INVALID_OPTION_SYMBOL")])
 def test_option_tickets_outside_the_model_or_the_users_option_limits_are_refused_when_recorded(tmp_path, change, reason):
     with system(tmp_path) as (runtime, adapter, broker, session, clock):
@@ -198,6 +200,10 @@ def test_without_option_limits_or_in_alert_only_mode_no_option_ticket_becomes_ac
 @pytest.mark.parametrize("prepare,text", [
     (lambda rt, adapter, broker, session: setattr(adapter, "option_enabled", False), "paper-accept-option"),
     (lambda rt, adapter, broker, session: setattr(rt, "option_source", None), "not ready"),
+    (lambda rt, adapter, broker, session: (setattr(adapter, "option_enabled", False), setattr(rt, "option_source", None),
+                                           setattr(session, "max_contracts", 0)), "paper-accept-option"),      # as the command line wires it
+    (lambda rt, adapter, broker, session: setattr(rt.option_source, "ask", Decimal("2.49")), "OPTION_BUY_LIMIT_ABOVE_ASK"),
+    (lambda rt, adapter, broker, session: broker.funds.update(balance="250.50"), "not enough USD cash"),      # 250 premium + 1 kept aside
     (lambda rt, adapter, broker, session: setattr(session, "max_contracts", 0), "not ready"),
     (lambda rt, adapter, broker, session: setattr(rt.option_source, "contracts", []), "CONTRACT_NOT_IN_THE_OPTION_CHAIN"),
     (lambda rt, adapter, broker, session: setattr(rt.option_source, "error", "CLI_TIMEOUT_NO_RETRY"), "option data could not be read"),
@@ -314,3 +320,108 @@ def test_a_gateway_without_a_contract_limit_routes_no_option_order_and_other_bac
         for bad in (-1, 1000, True, "2"):
             with pytest.raises(BridgeError):
                 PaperGatewaySession(tmp_path / "other", adapter, max_contracts=bad)
+
+
+# ---- found by the independent review of the option tickets, 2026-11-28 ---------------------------------------
+
+class Fills:
+    """Just enough of an adapter for the book arithmetic."""
+
+    def __init__(self, *rows):
+        self.executions = [{"instrument": "OPTION", "symbol": symbol, "side": side, "quantity": quantity,
+                            "notional": str(Decimal(price) * quantity), "multiplier": 100} for symbol, side, quantity, price in rows]
+
+
+def test_the_book_is_exactly_zero_when_nothing_is_held_and_never_negative():
+    from trading_system.desk import OrderDesk
+    fills = Fills((CALL, "BUY", 2, "2.54"), (CALL, "BUY", 1, "5.22"), (CALL, "SELL", 2, "3"), (CALL, "BUY", 1, "5.31"), (CALL, "SELL", 2, "3"))
+    assert OrderDesk._option_book(fills, TODAY) == (0, Decimal("0.00"))
+    part = Fills((CALL, "BUY", 3, "2.00"), (CALL, "SELL", 1, "9"))
+    assert OrderDesk._option_book(part, TODAY) == (2, Decimal("400.00"))                           # two thirds of 600 still at risk
+    assert OrderDesk._option_book(Fills((CALL, "SELL", 1, "9")), TODAY) == (0, Decimal("0.00"))
+    stock = Fills()
+    stock.executions = [{"symbol": "NVDA", "side": "BUY", "quantity": 3, "notional": "300"}]
+    assert OrderDesk._option_book(stock, TODAY) == (0, Decimal("0.00"))
+
+
+def test_an_expired_contract_no_longer_uses_up_the_limits(tmp_path):
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 2)
+        assert runtime.desk._option_book(adapter, date(2024, 4, 5)) == (2, Decimal("500.00"))       # the expiry day itself still counts
+        assert runtime.desk._option_book(adapter, date(2024, 4, 6)) == (0, Decimal("0.00"))
+        clock.value += timedelta(days=30)                                                        # 2024-04-10
+        broker.hold(CALL, 0)
+        later = OptionContract.parse_symbol("SPY240510C500000")
+        runtime.option_source.contracts.append(later)
+        runtime.heartbeat()
+        ticket_id = confirmed(runtime, {**BUY, "symbol": later.symbol, "quantity": 2})
+        assert tick(runtime, clock)["limit_orders_sent"] == 1 and state(runtime, ticket_id)[0] == "SENT"
+
+
+def test_the_option_premium_limit_and_not_the_stock_notional_limit_bounds_an_option_buy(tmp_path):
+    policy = limits(max_notional_per_order="200")                                               # options allow 600 of premium per order
+    with system(tmp_path, policy=policy) as (runtime, adapter, broker, session, clock):
+        adapter.max_option_premium = policy.options.max_premium_per_order                       # as the command line sets it
+        ticket_id = confirmed(runtime)                                                           # 250 USD of premium
+        assert tick(runtime, clock)["limit_orders_sent"] == 1 and state(runtime, ticket_id)[0] == "SENT"
+    with system(tmp_path / "b", policy=policy) as (runtime, adapter, broker, session, clock):
+        adapter.max_option_premium = "100"
+        ticket_id = confirmed(runtime)
+        tick(runtime, clock)
+        assert state(runtime, ticket_id)[0] == "NOT_SENT" and broker.writes() == []
+
+
+def test_a_contract_with_no_bid_can_still_be_offered_for_sale_but_never_bought(tmp_path):
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 1)
+        source = runtime.option_source
+        source.bid, source.ask, source.usable, source.reason = Decimal("0"), Decimal("0.05"), False, "NO_BID"
+        ticket_id = confirmed(runtime, {**SELL, "limit_price": "0.05"})
+        assert tick(runtime, clock)["limit_orders_sent"] == 1 and state(runtime, ticket_id)[0] == "SENT"
+        assert broker.writes()[-1][2] == "sell" and broker.writes()[-1][12] == "0.05"
+    with system(tmp_path / "b") as (runtime, adapter, broker, session, clock):
+        source = runtime.option_source
+        source.bid, source.ask, source.usable, source.reason = Decimal("0"), Decimal("0.05"), False, "NO_BID"
+        ticket_id = confirmed(runtime, {**BUY, "limit_price": "0.05"})
+        tick(runtime, clock)
+        assert "NO_BID" in state(runtime, ticket_id)[1] and broker.writes() == []
+    with system(tmp_path / "c") as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 1)
+        source = runtime.option_source
+        source.usable, source.reason = False, "STALE_QUOTE"                                      # any other reason still stops a close
+        ticket_id = confirmed(runtime, SELL)
+        tick(runtime, clock)
+        assert "STALE_QUOTE" in state(runtime, ticket_id)[1] and len(broker.writes()) == 1
+
+
+def test_a_withdrawal_is_never_acknowledged_once_the_order_is_on_its_way_and_a_withdrawn_ticket_keeps_its_outcome(tmp_path):
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        ticket_id = confirmed(runtime)
+        answers, place = [], broker._place
+
+        def during_the_send(args):
+            answers.append(runtime.desk.cancel(ticket_id))                                       # the user withdraws while the process runs
+            return place(args)
+        broker._place = during_the_send
+        assert tick(runtime, clock)["limit_orders_sent"] == 1
+        assert "REJECTED" in answers[0]["cancellation"] and "being sent" in answers[0]["cancellation"]
+        assert state(runtime, ticket_id)[0] == "SENT" and len(broker.writes()) == 1
+    with system(tmp_path / "b") as (runtime, adapter, broker, session, clock):
+        ticket_id = confirmed(runtime)
+        source, read = runtime.option_source, runtime.option_source.read_quote
+
+        def during_the_checks(contract):
+            assert runtime.desk.cancel(ticket_id)["status"] == "CANCELLED"                       # withdrawn before any intent exists
+            source.usable, source.reason = False, "STALE_QUOTE"
+            return read(contract)
+        source.read_quote = during_the_checks
+        assert tick(runtime, clock)["limit_orders_sent"] == 0 and broker.writes() == []
+        assert state(runtime, ticket_id)[0] == "CANCELLED"                                       # not overwritten by the later refusal
+    with system(tmp_path / "c") as (runtime, adapter, broker, session, clock):                  # the same for a stock ticket
+        runtime.quote_provider = lambda symbols, now: {symbol: {"price": 100.0, "timestamp": clock()} for symbol in symbols}
+        ticket = runtime.desk.submit({"symbol": "AMD", "side": "BUY", "quantity": 1, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"})
+        runtime.desk.confirm(ticket["ticket_id"])
+        answers, place = [], broker._place
+        broker._place = lambda args: (answers.append(runtime.desk.cancel(ticket["ticket_id"])), place(args))[1]
+        assert tick(runtime, clock)["limit_orders_sent"] == 1 and "REJECTED" in answers[0]["cancellation"]
+        assert state(runtime, ticket["ticket_id"])[0] == "SENT"

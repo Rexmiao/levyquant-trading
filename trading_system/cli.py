@@ -289,6 +289,8 @@ def main(argv=None):
                         max_contracts=option_limits.max_contracts_per_order if with_options else 0))
                     runtime.order_dispatcher = session
                     if with_options:
+                        # Option premium is bounded by the option limits, not by the stock notional limit.
+                        adapter.max_option_premium = option_limits.max_premium_per_order
                         from trading_system.option_marketdata import OfficialCliOptionSource
                         runtime.option_source = OfficialCliOptionSource(configured_executable(args.paper_cli))
                 else:

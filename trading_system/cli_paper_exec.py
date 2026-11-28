@@ -519,6 +519,8 @@ class CliPaperAdapter(FutuPaperAdapter):
         self._last_missing, self._last_not_found = set(), set()
         # Option orders stay refused unless the factory found this account's option acceptance record.
         self.option_enabled = False
+        # The most one option buy may cost in premium. From the user's option limits; until set, the stock budget.
+        self.max_option_premium = None
         self._option_positions, self._unreadable_options = [], frozenset()
         self._unidentified_positions, self._chain_contracts = 0, frozenset()
         self.reason = "An official CLI context bound to the selected US paper account is required."
@@ -637,7 +639,9 @@ class CliPaperAdapter(FutuPaperAdapter):
         now = _at(as_of)
         if not 0 <= (now - _at(quote_at)).total_seconds() < self.max_quote_age_seconds:
             raise BridgeError("Paper quote is stale or future-dated; no submission occurred.")
-        bid, ask = _decimal(bid, "option bid", minimum=Decimal("0.01")), _decimal(ask, "option ask", minimum=Decimal("0.01"))
+        # A sell to close may face no bid at all; an opening buy needs both sides.
+        bid = _decimal(bid, "option bid", minimum=Decimal("0.01") if side == "BUY" else Decimal("0"))
+        ask = _decimal(ask, "option ask", minimum=Decimal("0.01"))
         if ask < bid:
             raise BridgeError("The option quote is crossed; no submission occurred.")
         if contract.is_expired(now.astimezone(_NEW_YORK).date()):
@@ -665,7 +669,8 @@ class CliPaperAdapter(FutuPaperAdapter):
                 raise BridgeError("The contract was not read from the option chain in this run; nothing is opened in it.")
             if limit > ask:
                 raise BridgeError("An option buy limit above the ask is refused.")
-            if premium > self.max_order_notional:
+            budget = self.max_order_notional if self.max_option_premium is None else _decimal(self.max_option_premium, "option premium budget")
+            if premium > budget:
                 raise BridgeError("The option premium exceeds the explicit per-order budget.")
             if len(self._funds) != 1 or self._funds[0].get("us_cash") in _EMPTY:
                 raise BridgeError("USD cash is unavailable; do not substitute buying power or withdrawal cash.")

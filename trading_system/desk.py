@@ -32,6 +32,7 @@ shorts, no multi-leg orders.
 from __future__ import annotations
 
 from dataclasses import asdict
+import re
 from datetime import timedelta
 from decimal import Decimal
 import hashlib
@@ -53,6 +54,10 @@ UNPROTECTED_AFTER_SECONDS = 60
 _NY = ZoneInfo("America/New_York")
 _UNKNOWN_INTENT = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
 _WATCHING = "watching quotes; works only while the watch loop and its quotes run"
+# An option premium as the broker command takes it: at most two decimals.
+_OPTION_PRICE_TEXT = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,2})?\Z")
+# The execution path keeps at least this much cash aside per contract, whatever the limits file says.
+_MINIMUM_FEE_RESERVE = Decimal("1")
 
 
 class OrderDesk:
@@ -216,6 +221,10 @@ class OrderDesk:
         if row["status"] not in OPEN_STATES:
             return {**self._public(row), "cancellation": "REJECTED: nothing to withdraw; use cancel <id> for a sent order"}
         with self.rt._transaction():
+            # Once the order has a journal intent it may be on its way to the broker: that is not "withdrawn".
+            if self.rt.db.execute("SELECT 1 FROM intents WHERE id IN (?,?)", (ticket_id, row["child_id"] or ticket_id)).fetchone():
+                return {**self._public(row), "cancellation": "REJECTED: this order is being sent or was sent; look at its status, "
+                                                             "and use cancel <id> for a sent order"}
             # Only if it is still in the state just read: the watch loop may be sending it right now.
             changed = self.rt.db.execute("UPDATE tickets SET status='CANCELLED',reason=?,updated_at=? WHERE id=? AND status=?",
                                          ("withdrawn by the user before anything was sent", self._stamp(), ticket_id, row["status"])).rowcount
@@ -409,6 +418,8 @@ class OrderDesk:
             # A fired stop keeps trying for a short while unless the refusal is final;
             # an ordinary ticket that cannot be sent is simply not sent.
             with rt._transaction():
+                if self._row(ticket_id)["status"] != ("TRIGGERED" if is_child else "PENDING_SEND"):
+                    return 0                             # withdrawn or ended meanwhile: its own outcome stands
                 if is_child and not final:
                     self._set(ticket_id, "TRIGGERED", "stop fired; its order is not sent yet: " + reason)
                 else:
@@ -536,15 +547,26 @@ class OrderDesk:
             raise OrderError("OPTION_LIMITS_REQUIRED")
         if spec.order_type != "LIMIT":
             raise OrderError("OPTION_STOPS_NOT_AVAILABLE_YET")
+        if not _OPTION_PRICE_TEXT.fullmatch(spec.limit_price):
+            raise OrderError("OPTION_PRICE_TOO_MANY_DECIMALS")
+        if spec.quantity > options.max_contracts_per_order:
+            # One order carries at most this many contracts, a closing order too: close a larger holding in several tickets.
+            raise OrderError("CONTRACTS_EXCEED_POLICY")
         options.check_order(spec, today=now.astimezone(_NY).date(), open_contracts=0, premium_at_risk=Decimal(0),
                             held_contracts=spec.quantity)
 
     @staticmethod
-    def _option_book(adapter):
-        """Long contracts this system holds, and what it paid for them, from its own fills. (contracts, USD)"""
+    def _option_book(adapter, today):
+        """Long contracts this system holds, and what it paid for them, from its own fills. (contracts, USD)
+
+        A contract past its expiry is left out: it can no longer be held or
+        traded, and without this it would use up the limits for ever. What
+        became of it (worthless, or exercised into shares) is not known here.
+        """
+        from .options import OptionContract
         held, cost = {}, {}
         for row in getattr(adapter, "executions", []):
-            if row.get("instrument") != "OPTION":
+            if row.get("instrument") != "OPTION" or OptionContract.parse_symbol(row["symbol"]).is_expired(today):
                 continue
             name, quantity = row["symbol"], row["quantity"]
             value = Decimal(row["notional"]) * row["multiplier"]
@@ -552,9 +574,11 @@ class OrderDesk:
                 held[name], cost[name] = held.get(name, 0) + quantity, cost.get(name, Decimal(0)) + value
             elif held.get(name, 0) > 0:
                 # A sale releases the same share of what was paid as it removes of the holding.
-                cost[name] -= cost[name] * min(quantity, held[name]) / held[name]
-                held[name] -= min(quantity, held[name])
-        return sum(held.values()), sum(cost.values(), Decimal(0))
+                sold = min(quantity, held[name])
+                held[name] -= sold
+                # Nothing held means nothing at risk, exactly: no rounding residue may remain.
+                cost[name] = max(Decimal(0), cost[name] - cost[name] * sold / (held[name] + sold)) if held[name] else Decimal(0)
+        return sum(held.values()), sum(cost.values(), Decimal(0)).quantize(Decimal("0.01"))
 
     def _send_option(self, client_id, spec, *, ticket_id, deadline):
         """One option limit order, buy to open or sell to close, with the intent saved first. Returns 1 if sent."""
@@ -562,7 +586,8 @@ class OrderDesk:
 
         def stop(status, reason):
             with rt._transaction():
-                self._set(ticket_id, status, reason)
+                if self._row(ticket_id)["status"] == "PENDING_SEND":     # a ticket withdrawn meanwhile keeps its own outcome
+                    self._set(ticket_id, status, reason)
             return 0
 
         try:
@@ -575,11 +600,13 @@ class OrderDesk:
                 if rt.db.execute("SELECT 1 FROM intents WHERE status IN ('SUBMITTING','SUBMISSION_UNKNOWN','PERSISTENCE_FAILED') LIMIT 1").fetchone():
                     return stop("NOT_SENT", "an order with an unknown outcome blocks new orders until it is reconciled")
                 if (policy is None or policy.options is None or rt.policy()["environment"] != "BROKER_PAPER" or adapter is None
-                        or getattr(adapter, "status", "NOT_CONFIGURED") != "READY" or source is None
-                        or not callable(getattr(dispatcher, "submit_option_limit", None)) or getattr(dispatcher, "max_contracts", 0) < 1):
-                    return stop("NOT_SENT", "the option path is not ready: option limits, the paper backend or option quotes are missing")
+                        or getattr(adapter, "status", "NOT_CONFIGURED") != "READY"):
+                    return stop("NOT_SENT", "the option path is not ready: option limits or the paper backend are missing")
                 if getattr(adapter, "option_enabled", False) is not True:
                     return stop("NOT_SENT", "option orders have not been accepted on this computer; run paper-accept-option yourself first")
+                if (source is None or not callable(getattr(dispatcher, "submit_option_limit", None))
+                        or getattr(dispatcher, "max_contracts", 0) < 1):
+                    return stop("NOT_SENT", "the option path is not ready: option quotes or the option route are missing")
                 if rt.policy()["paused"]:
                     return stop("NOT_SENT", "new orders are paused")
                 row = self._row(ticket_id)
@@ -608,8 +635,9 @@ class OrderDesk:
                         return stop("NOT_SENT", "the paper account has unresolved reconciliation state")
                     if any(str(order.get("order_status", "")) not in rt_terminal() for order in reconciliation.get("orders", [])):
                         return stop("NOT_SENT", "another order of this system is still working")
-                    open_contracts, at_risk = self._option_book(adapter)
-                    options.check_order(spec, today=now.astimezone(_NY).date(), open_contracts=open_contracts, premium_at_risk=at_risk,
+                    today = now.astimezone(_NY).date()
+                    open_contracts, at_risk = self._option_book(adapter, today)
+                    options.check_order(spec, today=today, open_contracts=open_contracts, premium_at_risk=at_risk,
                                         held_contracts=max(0, adapter.owned_quantity(contract.symbol)))
                     if spec.quantity > dispatcher.max_contracts:
                         raise OrderError("CONTRACTS_EXCEED_POLICY")
@@ -622,11 +650,17 @@ class OrderDesk:
                         adapter.register_option_contracts([contract])
                     quote = source.read_quote(contract)
                     now = _at(rt.clock())
-                    if not quote["usable"]:
+                    # A contract with no bid can still be offered for sale: a position must stay closable.
+                    # "No bid" is only reported for a quote that is otherwise in session and fresh.
+                    if not quote["usable"] and (opening or quote["reason"] != "NO_BID"):
                         return stop("NOT_SENT", f"no usable option quote ({quote['reason']}); a last price is never used instead")
                     options.check_quote(spec, bid=quote["bid"], ask=quote["ask"])
+                    limit = Decimal(spec.limit_price)
+                    if opening and limit > quote["ask"]:
+                        raise OrderError("OPTION_BUY_LIMIT_ABOVE_ASK")       # the execution path refuses it too; said here, before any intent
                     funds = reconciliation.get("funds", [])
-                    premium = contract.premium_value(Decimal(spec.limit_price), spec.quantity) + Decimal(options.fee_reserve_per_contract) * spec.quantity
+                    reserve = max(Decimal(options.fee_reserve_per_contract), _MINIMUM_FEE_RESERVE)
+                    premium = contract.premium_value(limit, spec.quantity) + reserve * spec.quantity
                     if opening and (len(funds) != 1 or funds[0].get("us_cash") in (None, "") or premium > Decimal(str(funds[0]["us_cash"]))):
                         return stop("NOT_SENT", "not enough USD cash for the premium; buying power is not used")
                 except OrderError as error:
