@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LévyQuant Trading System · order desk demo</title>
+<meta name="description" content="A local paper-trading back end for US stocks. Try its order checks and stop logic in your browser: the real code, synthetic prices, no broker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- Fonts load without blocking the page; if they cannot be reached, system fonts are used. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#demo" data-i18n="skip">Skip to the demo</a>
+<header class="nav">
+  <a class="brand" href="https://levyquant.ai/" target="_blank" rel="noopener noreferrer">LévyQuant</a>
+  <nav aria-label="Sections" data-i18n-label="aria.sections">
+    <a href="#demo" data-i18n="nav.demo">Demo</a>
+    <a href="#how" data-i18n="nav.how">How it works</a>
+    <a href="#verified" data-i18n="nav.verified">What is verified</a>
+    <a href="#run" data-i18n="nav.run">Run it yourself</a>
+  </nav>
+  <div class="tools">
+    <button type="button" id="language" class="ghost" aria-label="切换到中文">中文</button>
+    <button type="button" id="theme" class="ghost" aria-label="Switch between dark and light" data-i18n-label="aria.theme">◐</button>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <p class="eyebrow" data-i18n="hero.eyebrow">PAPER ONLY · OPEN SOURCE · RUNS ON YOUR OWN COMPUTER</p>
+  <h1 data-i18n="hero.title">A trading back end you can read, run and check.</h1>
+  <p class="lead" data-i18n="hero.lead">The LévyQuant Trading System runs on your own computer against a moomoo paper account. It captures 5-minute bars, produces signals, applies limits you set yourself, sends orders, and reconciles every one of them with the broker.</p>
+  <p class="status" role="note"><strong data-i18n="hero.status.label">Status.</strong> <span data-i18n="hero.status">Paper trading only. Live trading is not implemented. Through this system, one limit order has been placed, read back and cancelled on a real paper account so far, on a day the market was closed. Fills, sells, stops and everything else have only been tested offline against a fake broker. Behaviour during market hours has not been checked at all.</span></p>
+  <p class="actions">
+    <a class="button primary" href="#demo" data-i18n="hero.try">Try the order desk</a>
+    <a class="button" href="https://github.com/Rexmiao/levyquant-trading" target="_blank" rel="noopener noreferrer" data-i18n="hero.source">Source on GitHub</a>
+  </p>
+</section>
+
+<section id="demo" aria-labelledby="demo-title">
+  <p class="eyebrow" data-i18n="demo.eyebrow">DEMO · SYNTHETIC PRICES · NO BROKER</p>
+  <h2 id="demo-title" data-i18n="demo.title">Write an order. See exactly what the system would do with it.</h2>
+  <p class="lead" data-i18n="demo.lead">This runs the system's own order checks and stop logic inside your browser. The prices are made up for the demo. What you type stays in this tab: no order, account or broker is involved. The Python runtime that runs the code is downloaded from a public CDN (about 10 MB) when you reach this section.</p>
+  <p class="engine" id="engine-status" role="status" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="engine-text" data-i18n="engine.idle">The order logic loads when you reach the demo.</span></p>
+
+  <div class="desk">
+    <form id="ticket" class="panel" autocomplete="off">
+      <h3 data-i18n="ticket.title">1 · Your ticket</h3>
+      <div class="presets" role="group" aria-label="Examples" data-i18n-label="aria.examples">
+        <button type="button" data-preset="limit" data-i18n="preset.limit">Limit buy</button>
+        <button type="button" data-preset="stop" data-i18n="preset.stop">Stop loss</button>
+        <button type="button" data-preset="trail" data-i18n="preset.trail">Trailing stop</button>
+        <button type="button" data-preset="refused" data-i18n="preset.refused">One the desk refuses</button>
+      </div>
+      <div class="grid">
+        <label><span data-i18n="f.side">Side</span>
+          <select name="side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+        <label><span data-i18n="f.quantity">Shares</span>
+          <input name="quantity" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
+        <label><span data-i18n="f.symbol">Symbol</span>
+          <input name="symbol" type="text" maxlength="8" value="DEMO" spellcheck="false"></label>
+        <label class="wide"><span data-i18n="f.type">Order type</span>
+          <select name="order_type">
+            <option value="LIMIT" data-i18n="type.LIMIT">Limit</option>
+            <option value="STOP" data-i18n="type.STOP">Stop</option>
+            <option value="STOP_LIMIT" data-i18n="type.STOP_LIMIT">Stop-limit</option>
+            <option value="TRAILING_STOP" data-i18n="type.TRAILING_STOP">Trailing stop</option>
+            <option value="TRAILING_STOP_LIMIT" data-i18n="type.TRAILING_STOP_LIMIT">Trailing stop-limit</option>
+            <option value="MARKET" data-i18n="type.MARKET">Market</option>
+          </select></label>
+        <label data-for="LIMIT STOP_LIMIT"><span data-i18n="f.limit">Limit price (USD)</span>
+          <input name="limit_price" type="text" inputmode="decimal" value="99.50"></label>
+        <label data-for="STOP STOP_LIMIT"><span data-i18n="f.stop">Stop price (USD)</span>
+          <input name="stop_price" type="text" inputmode="decimal" value="97.00"></label>
+        <label data-for="TRAILING_STOP TRAILING_STOP_LIMIT"><span data-i18n="f.trailtype">Trail by</span>
+          <select name="trail_type"><option value="AMOUNT" data-i18n="trail.AMOUNT">Amount (USD)</option><option value="PERCENT" data-i18n="trail.PERCENT">Percent</option></select></label>
+        <label data-for="TRAILING_STOP TRAILING_STOP_LIMIT"><span data-i18n="f.trailvalue">Trail distance</span>
+          <input name="trail_value" type="text" inputmode="decimal" value="2"></label>
+        <label data-for="TRAILING_STOP_LIMIT"><span data-i18n="f.offset">Limit offset (USD)</span>
+          <input name="limit_offset" type="text" inputmode="decimal" value="0.50"></label>
+        <label><span data-i18n="f.cap">Most it may cost (USD)</span>
+          <input name="max_notional" type="text" inputmode="decimal" value="500"></label>
+      </div>
+      <details class="limits">
+        <summary data-i18n="limits.title">Your limits (the system has no defaults for these)</summary>
+        <div class="grid">
+          <label><span data-i18n="limits.qty">Most shares per order</span>
+            <input name="max_quantity_per_order" type="number" min="1" step="1" value="5"></label>
+          <label><span data-i18n="limits.usd">Most USD per buy order</span>
+            <input name="max_notional_per_order" type="text" inputmode="decimal" value="2000"></label>
+          <label><span data-i18n="limits.working">Working buy orders at once</span>
+            <input name="max_working_orders" type="number" min="1" step="1" value="1"></label>
+          <label><span data-i18n="limits.already">Buy orders already working</span>
+            <input name="working_buy_orders" type="number" min="0" step="1" value="0"></label>
+        </div>
+      </details>
+    </form>
+
+    <div class="panel" id="verdict">
+      <h3 data-i18n="verdict.title">2 · What the desk says</h3>
+      <div id="verdict-body" aria-live="polite" aria-atomic="true"><p class="muted" data-i18n="verdict.wait">The answer appears here once the order logic has loaded.</p></div>
+    </div>
+  </div>
+
+  <div class="panel" id="walk" hidden>
+    <h3 data-i18n="walk.title">3 · Watch the stop work</h3>
+    <p class="muted" data-i18n="walk.lead">A stop does not rest at the broker. The program looks at a quote about every 5 seconds and decides. Pick what the market does:</p>
+    <div class="scenarios" role="group" aria-label="Price scenarios" data-i18n-label="aria.scenarios">
+      <button type="button" data-scenario="rally" aria-pressed="true" data-i18n="sc.rally">Rally, then pullback</button>
+      <button type="button" data-scenario="slide" aria-pressed="false" data-i18n="sc.slide">Slow slide</button>
+      <button type="button" data-scenario="gap" aria-pressed="false" data-i18n="sc.gap">Gap through the stop</button>
+      <button type="button" data-scenario="stale" aria-pressed="false" data-i18n="sc.stale">Quotes stop arriving</button>
+      <label class="inline"><span data-i18n="walk.start">Starting price</span>
+        <input id="start-price" type="number" min="5" max="5000" step="1" value="100"></label>
+      <button type="button" id="replay" class="ghost" data-i18n="walk.replay">Replay</button>
+    </div>
+    <figure>
+      <svg id="chart" viewBox="0 0 720 300" role="img" aria-labelledby="chart-caption"></svg>
+      <figcaption id="chart-caption" class="muted"></figcaption>
+    </figure>
+    <div id="outcome" aria-live="polite" aria-atomic="true"></div>
+    <details>
+      <summary data-i18n="walk.log">Every decision, step by step</summary>
+      <div class="scroll"><table id="log"><thead><tr>
+        <th scope="col" data-i18n="log.t">Time</th><th scope="col" data-i18n="log.quote">Quote</th><th scope="col" data-i18n="log.level">Stop level</th><th scope="col" data-i18n="log.decision">Decision</th>
+      </tr></thead><tbody></tbody></table></div>
+    </details>
+  </div>
+  <p class="fine" id="provenance"></p>
+</section>
+
+<section id="how" aria-labelledby="how-title">
+  <p class="eyebrow" data-i18n="how.eyebrow">HOW IT WORKS</p>
+  <h2 id="how-title" data-i18n="how.title">Six rules the code follows</h2>
+  <div class="cards">
+    <article><h3 data-i18n="how.1.t">Three ways to run</h3><p data-i18n="how.1.b">Alert only records what it would have done. Confirm before send shows the exact order and waits for you. Fully automatic sends on its own. The strategy engine underneath is the same.</p></article>
+    <article><h3 data-i18n="how.2.t">Your limits, not defaults</h3><p data-i18n="how.2.b">Shares per order, USD per buy order and the number of working orders come from a file you write. Without it, order tickets are refused.</p></article>
+    <article><h3 data-i18n="how.3.t">Journal first</h3><p data-i18n="how.3.b">Every order the watch loop sends is written to a local ledger before the broker is called. Nothing is sent twice, and an order with an unknown outcome blocks further sending until it is reconciled.</p></article>
+    <article><h3 data-i18n="how.4.t">Only its own positions</h3><p data-i18n="how.4.b">It sells at most the number of shares it bought itself and never touches orders it did not create. Shares of one symbol are interchangeable, so do not trade by hand a symbol the program also trades.</p></article>
+    <article><h3 data-i18n="how.5.t">Stops are synthetic</h3><p data-i18n="how.5.b">The paper account takes limit and market orders only. Stops and trailing stops are watched by this program, so they protect nothing while it or its quotes are not running, while it is paused, or outside regular trading hours, and they end with the trading day. It says so on the ticket.</p></article>
+    <article><h3 data-i18n="how.6.t">Nothing live</h3><p data-i18n="how.6.b">You sign in to the broker's own tool with trading permissions unticked and no account selected. The program stops if the sign-in carries either.</p></article>
+  </div>
+</section>
+
+<section id="verified" aria-labelledby="verified-title">
+  <p class="eyebrow" data-i18n="ver.eyebrow">EVIDENCE, KEPT APART</p>
+  <h2 id="verified-title" data-i18n="ver.title">What is verified, and what is not</h2>
+  <div class="scroll"><table class="evidence">
+    <tbody>
+      <tr><th scope="row" data-i18n="ver.real.t">Accepted on a real paper account</th><td data-i18n="ver.real.b">Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session.</td></tr>
+      <tr><th scope="row" data-i18n="ver.off.t">Offline tests only</th><td data-i18n="ver.off.b">Fills and sells, order tickets, stops and trailing stops, limits, the close-of-day job, restart and recovery. Fake broker, fake quotes.</td></tr>
+      <tr><th scope="row" data-i18n="ver.none.t">Not verified anywhere yet</th><td data-i18n="ver.none.b">Behaviour during market hours, and a full trading day in any mode.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted" data-i18n="ver.note">Passing offline tests does not mean the real service behaves the same way. This page's demo is offline logic too: it shows the rules, not a trading record. There is no performance to report yet.</p>
+</section>
+
+<section id="run" aria-labelledby="run-title">
+  <p class="eyebrow" data-i18n="run.eyebrow">RUN IT YOURSELF</p>
+  <h2 id="run-title" data-i18n="run.title">The order engine is never hosted. It runs where your account is: on your machine.</h2>
+  <p class="lead" data-i18n="run.lead">The code, tests and documentation are public under the MIT license. Your account, ledger, market data and credentials stay on your computer.</p>
+  <p class="actions">
+    <a class="button primary" href="https://github.com/Rexmiao/levyquant-trading#set-up" target="_blank" rel="noopener noreferrer" data-i18n="run.setup">Set-up guide</a>
+    <a class="button" href="https://github.com/Rexmiao/levyquant-trading/blob/main/docs/VALIDATION.md" target="_blank" rel="noopener noreferrer" data-i18n="run.validation">Validation record</a>
+    <a class="button" href="https://levyquant.ai/" target="_blank" rel="noopener noreferrer" data-i18n="run.hub">LévyQuant home</a>
+  </p>
+</section>
+</main>
+
+<footer>
+  <p data-i18n="foot.1">Not affiliated with or endorsed by moomoo, Futu or the VeighNa project; those names belong to their owners.</p>
+  <p data-i18n="foot.2">Software for learning and research, provided as is. Nothing here is investment advice.</p>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>
