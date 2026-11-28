@@ -99,6 +99,20 @@ $cli = "$env:LOCALAPPDATA\MoomooCLI\bin\moomoo.exe"
 
 The answer says whether the quote could be acted on (inside the regular session, under 5 seconds old, two-sided) and, if not, why. Options cannot be traded through this system yet; see the [options design](docs/OPTIONS_DESIGN.md).
 
+### Volatility history: what options priced in against what then happened (read-only)
+
+```powershell
+# Daily implied and historical volatility of one underlying, about one year per page.
+# Market data only: no account access, no order. Saved to <runtime>\volatility\SPY.csv
+& $py -m trading_system --paper-cli $cli --runtime-dir $env:TRADING_RUNTIME_DIR vol-history --underlying SPY --years 3
+
+# Offline: is your own forecast closer than the market's price to what was then realised?
+# The file has two columns, date,forecast (percent, annualised, for the next 21 trading days).
+& $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR vol-compare --underlying SPY --forecast my_forecast.csv
+```
+
+The first command reports how often and by how much implied volatility was above the volatility realised over the following 21 trading days. The second compares a forecast with implied volatility on the same dates. Both describe the past from overlapping windows, without costs; neither is a trading rule. A forecast only counts if each value was made with data up to its own date.
+
 ### Accept the execution path yourself
 
 This places **one real order on your paper account**: buy 1 share at 1.00 USD, which cannot fill, then reads it back and cancels it. Run it once, by hand. The order path stays closed until it has passed on your computer for your paper account: when every check passes and the test order is confirmed cancelled, it writes a small local record and only then will `--backend CLI_sim_trade` create an adapter. No flag or setting opens it. The record is kept in your local user folder, outside the repository. It stores a hash of the account number, not the number itself, but treat the file as private and do not share it.
@@ -199,7 +213,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 958 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 981 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

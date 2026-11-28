@@ -59,6 +59,16 @@ def parser():
     options.add_argument("--underlying", required=True, help="A stock or ETF symbol such as SPY; index options are refused")
     options.add_argument("--days-from", type=int, default=7)
     options.add_argument("--days-to", type=int, default=21)
+    history = commands.add_parser("vol-history", help="Read-only: fetch the daily implied and historical volatility of one underlying, "
+                                                        "save it under the runtime folder and describe it. No account access, no order")
+    history.add_argument("--underlying", required=True)
+    history.add_argument("--years", type=int, default=3, help="How far back to page, about one year per page (1 to 12)")
+    history.add_argument("--window", type=int, default=21, help="Trading days of the forward window for realised volatility")
+    compare = commands.add_parser("vol-compare", help="Offline: compare your own volatility forecast (a CSV with columns date,forecast in "
+                                                      "percent) with implied volatility on the saved history")
+    compare.add_argument("--underlying", required=True)
+    compare.add_argument("--forecast", required=True, help="Path of the forecast CSV")
+    compare.add_argument("--window", type=int, default=21)
     panel = commands.add_parser("ui", help="Local control panel in the browser, on 127.0.0.1 only. Same journal-only actions as "
                                            "the ticket commands; it never contacts a broker and never changes the mode")
     panel.add_argument("--port", type=int, default=8766)
@@ -127,6 +137,21 @@ def main(argv=None):
             value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] in ("OPTION_DATA_READ", "CHAIN_READ_NO_CONTRACTS") else 1
+    if args.command in ("vol-history", "vol-compare"):
+        from trading_system.runtime import resolve_runtime_dir
+        from trading_system.volatility_data import vol_compare, vol_history
+        try:
+            folder = resolve_runtime_dir(args.runtime_dir)
+            if args.command == "vol-history":
+                from trading_system.cli_paper_read import configured_executable
+                value = vol_history(configured_executable(args.paper_cli), underlying=args.underlying, years=args.years,
+                                    runtime_dir=folder, window=args.window)
+            else:
+                value = vol_compare(underlying=args.underlying, runtime_dir=folder, forecast_csv=args.forecast, window=args.window)
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] in ("VOLATILITY_HISTORY_SAVED", "FORECAST_COMPARED") else 1
     if args.command == "market-check":
         from datetime import datetime, timezone
         from trading_system.cli_marketdata import market_check
