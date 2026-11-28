@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**[Try the order desk demo in your browser](https://huggingface.co/spaces/Rexymiao/levyquant-trading)**: the system's own order checks and stop logic, with synthetic prices and no broker.
+**[Try the order desk demo in your browser](https://trading.levyquant.ai/)**: the system's own order checks and stop logic, with synthetic prices and no broker.
 
 A local trading back end for US stocks that runs on your own computer and connects to a moomoo **paper** (simulated) account. It captures 5-minute bars, produces signals, applies risk limits, sends orders, and reconciles every order against the broker.
 
