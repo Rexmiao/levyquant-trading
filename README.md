@@ -31,7 +31,8 @@ Not affiliated with or endorsed by moomoo, Futu or the VeighNa project; those na
 - The paper account natively supports limit and market orders only. Stops and trailing stops are **synthetic**: this program watches quotes and sends a limit order when the trigger fires. They do not rest at the broker, so they protect nothing while the program or its quotes are not running. The program says so on the ticket when that happens.
 - It is not fast. Signals come from completed 5-minute bars, stops are checked about every 5 seconds, and placing one order takes a few seconds. It suits minute-level and slower strategies.
 - One order of the system can be working at a time for now.
-- Not available yet: market-order tickets, extended-hours tickets, bracket and OCO orders, flattening positions before the close, options, short selling.
+- A sell stop can carry a target price as well, and can wait for a buy ticket to be filled: one ticket watching two levels, one sell only, whichever level is reached first. Like every stop here it is watched by this program, not held at the broker, and it ends with the trading day.
+- Not available yet: market-order tickets, extended-hours tickets, bracket and OCO orders held at the broker, flattening positions before the close, options, short selling.
 - One strategy is included: a 5-minute intraday momentum rule.
 
 ## How it fits together
@@ -299,7 +300,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1458 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1481 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

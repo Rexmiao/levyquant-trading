@@ -93,10 +93,17 @@
               <input name="trail_value" type="text" inputmode="decimal"></label>
             <label data-for="TRAILING_STOP_LIMIT"><span data-i18n="f.offset">Limit offset (USD)</span>
               <input name="limit_offset" type="text" inputmode="decimal"></label>
+            <label data-for="STOP STOP_LIMIT TRAILING_STOP TRAILING_STOP_LIMIT" data-side="SELL"><span data-i18n="f.target">Target price (USD), optional</span>
+              <input name="target_price" type="text" inputmode="decimal"></label>
+            <label data-for="LIMIT" data-side="BUY"><span data-i18n="f.exitstop">Then: stop price (USD), optional</span>
+              <input name="exit_stop" type="text" inputmode="decimal"></label>
+            <label data-for="LIMIT" data-side="BUY"><span data-i18n="f.exittarget">Then: target price (USD), optional</span>
+              <input name="exit_target" type="text" inputmode="decimal"></label>
             <label><span data-i18n="f.cap">Most it may cost (USD)</span>
               <input name="max_notional" type="text" inputmode="decimal"></label>
           </div>
           <p class="fine" id="option-note" hidden data-i18n="new.option">An option ticket needs the options part of your limits file. BUY opens a position, SELL closes contracts this system bought. Example contract: SPY261218C730000.</p>
+          <p class="fine" id="exit-note" hidden data-i18n="new.exit">With a stop price here, a second ticket is recorded: it sells these shares at the stop or at the target, whichever comes first, and starts watching only after this buy is filled in full. You confirm it separately. It works only while the watch loop runs and ends with the trading day.</p>
           <p class="actions"><button type="submit" class="go" data-i18n="new.record">Record the ticket</button></p>
           <p class="fine" id="new-note" data-i18n="new.note">Recording sends nothing. The ticket then waits in the list on the left for your confirmation.</p>
         </form>

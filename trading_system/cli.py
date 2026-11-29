@@ -53,6 +53,12 @@ def parser():
     for flag in ("--limit-price", "--stop-price", "--trail-value", "--limit-offset"):
         ticket.add_argument(flag)
     ticket.add_argument("--trail-type", choices=["AMOUNT", "PERCENT"])
+    ticket.add_argument("--target-price", help="On a SELL stop: also sell when the price reaches this level. One ticket, two levels, "
+                                               "one sell only, whichever is reached first")
+    ticket.add_argument("--after", dest="after_ticket", help="On a SELL stop: the id of a buy ticket; this one starts watching only "
+                                                             "once that buy is filled in full")
+    ticket.add_argument("--exit-stop", help="On a BUY limit: also record the sell ticket that waits for this buy, with this stop price")
+    ticket.add_argument("--exit-target", help="With --exit-stop: the target price of that sell ticket")
     ticket.add_argument("--instrument", dest="instrument_type", choices=["EQUITY", "OPTION"], default="EQUITY",
                         help="OPTION: --symbol is a contract such as SPY261218C730000, --quantity is contracts, limit orders only")
     ticket.add_argument("--open-close", dest="open_close", choices=["OPEN", "CLOSE"],
@@ -561,12 +567,18 @@ def main(argv=None):
             elif args.command == "ticket":
                 fields = {"symbol": args.ticket_symbol, "side": args.side, "quantity": args.quantity,
                           "order_type": args.order_type, "max_notional": args.max_notional}
-                for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "open_close"):
+                for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "open_close",
+                             "target_price", "after_ticket"):
                     if getattr(args, name) is not None:
                         fields[name] = getattr(args, name)
                 if args.instrument_type != "EQUITY":
                     fields["instrument_type"] = args.instrument_type
-                value = runtime.desk.submit(fields)
+                if args.exit_target is not None and args.exit_stop is None:
+                    value = {"status": "REJECTED", "reason": "EXIT_TARGET_NEEDS_EXIT_STOP"}
+                elif args.exit_stop is not None:
+                    value = runtime.desk.submit_with_exit(fields, stop_price=args.exit_stop, target_price=args.exit_target)
+                else:
+                    value = runtime.desk.submit(fields)
             elif args.command == "phone-confirm":
                 from trading_system.phone_confirm import PhoneConfirm
                 gate = PhoneConfirm(runtime)

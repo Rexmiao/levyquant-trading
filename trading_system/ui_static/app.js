@@ -24,6 +24,9 @@ const ZH = {
   "f.premium": "限价（每股权利金，美元）",
   "new.option": "期权票据需要限额文件里有 options 部分。买入是开仓，卖出是平掉本系统自己买入的合约。合约代码示例：SPY261218C730000。",
   "type.LIMIT": "限价", "type.STOP": "止损", "type.STOP_LIMIT": "止损限价", "type.TRAILING_STOP": "跟踪止损", "type.TRAILING_STOP_LIMIT": "跟踪止损限价",
+  "f.target": "目标价（美元），可不填", "f.exitstop": "成交后：止损价（美元），可不填", "f.exittarget": "成交后：目标价（美元），可不填",
+  "new.exit": "这里填了止损价，就会多记录一张票据：它在止损价或目标价卖出这些股票，哪个先到算哪个，并且要等这张买单全部成交后才开始盯盘。它需要你另外确认一次。只有盯盘循环在运行时才有效，当天收盘后失效。",
+  "ans.exit": "同时记录了成交后的卖出票据：",
   "f.limit": "限价（美元）", "f.stop": "止损价（美元）", "f.trailtype": "跟踪方式", "f.trailvalue": "跟踪距离",
   "trail.AMOUNT": "金额（美元）", "trail.PERCENT": "百分比", "f.offset": "限价偏移（美元）", "f.cap": "最多花多少（美元）",
   "limits.title": "生效中的限额", "limits.none": "这个面板启动时没有带限额文件，所以不能记录票据。用 --policy 指定你的限额文件后重新启动面板。",
@@ -129,6 +132,7 @@ const EN = {
   "a.ticket": "A ticket needs attention:",
   "a.offline": "The panel cannot reach its local server, so what is shown may be out of date. Was it stopped in the terminal?",
   "ans.recorded": "Recorded. This is the exact text the program generated:",
+  "ans.exit": "The sell ticket that waits for the fill was recorded too:",
   "ans.recorded.auto": "Recorded and confirmed (fully automatic mode). This is the exact text the program generated:",
   "f.quantity": "Shares", "f.symbol": "Symbol", "f.limit": "Limit price (USD)",
   "f.contracts": "Contracts", "f.contract": "Contract","f.premium": "Limit (premium per share, USD)",
@@ -209,7 +213,9 @@ async function send(action, body) {
   if (action === "ticket" && !refused) {
     const automatic = result.status === "PENDING_SEND" || result.status === "ARMED";
     answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t(automatic ? "ans.recorded.auto" : "ans.recorded")),
-      el("div", { class: "ordertext" }, result.order || ""), result.warning ? el("p", null, result.warning) : ""));
+      el("div", { class: "ordertext" }, result.order || ""),
+      result.exit_order ? el("p", null, t("ans.exit")) : "", result.exit_order ? el("div", { class: "ordertext" }, result.exit_order) : "",
+      result.warning ? el("p", null, result.warning) : ""));
     $("#ticket").reset();
     showFields();
   } else {
@@ -242,7 +248,11 @@ function showFields() {
   if (option) kind.value = "LIMIT";                       // an option ticket is a limit order: there are no option stops yet
   kind.disabled = option;
   const type = kind.value;
-  for (const label of document.querySelectorAll("#ticket label[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(type);
+  const side = $('#ticket [name="side"]').value;
+  for (const label of document.querySelectorAll("#ticket label[data-for]")) {
+    label.hidden = !label.dataset.for.split(" ").includes(type) || (label.dataset.side !== undefined && (option || label.dataset.side !== side));
+  }
+  $("#exit-note").hidden = option || side !== "BUY" || type !== "LIMIT";
   $("#quantity-label").textContent = t(option ? "f.contracts" : "f.quantity");
   $("#symbol-label").textContent = t(option ? "f.contract" : "f.symbol");
   $("#limit-label").textContent = t(option ? "f.premium" : "f.limit");
@@ -288,7 +298,7 @@ function render() {
   if (state.paused) alerts.push(el("div", { class: "alert info" }, t("a.paused")));
   if (state.entry_block) alerts.push(el("div", { class: "alert" }, t("a.lossstop", { r: String(state.entry_block.result), l: String(state.entry_block.limit) })));
   if (!state.acceptance_recorded) alerts.push(el("div", { class: "alert info" }, t("a.gate")));
-  for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID"].includes(item.status))) {
+  for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID", "WAITING_FOR_FILL", "NOT_ARMED"].includes(item.status))) {
     alerts.push(el("div", { class: "alert" }, el("strong", null, t("a.ticket")), " ", el("span", { class: "mono" }, ticket.order), el("br"), ticket.warning || ticket.reason));
   }
   $("#alerts").replaceChildren(...alerts);
@@ -300,7 +310,7 @@ function render() {
         button(t("b.no"), "", () => { asking = null; render(); }));
     } else {
       if (ticket.status === "AWAITING_CONFIRMATION") actions.append(button(t("b.confirm"), "go", () => { asking = ticket.ticket_id; render(); }));
-      if (["AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED"].includes(ticket.status)) {
+      if (["AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED", "WAITING_FOR_FILL"].includes(ticket.status)) {
         actions.append(button(t("b.withdraw"), "danger", () => command("ticket-cancel", { id: ticket.ticket_id })));
       }
     }
@@ -589,6 +599,7 @@ function start() {
   });
   $('#ticket [name="order_type"]').addEventListener("input", showFields);
   $('#ticket [name="instrument_type"]').addEventListener("input", showFields);
+  $('#ticket [name="side"]').addEventListener("input", showFields);
   $("#alert-form").addEventListener("submit", saveAlertSettings);
   $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
   $("#idea-form").addEventListener("submit", addIdea);
@@ -614,19 +625,25 @@ $("#ticket").addEventListener("submit", (event) => {
                      max_notional: data.max_notional.trim() };
     // The system knows two option actions: a buy opens, a sell closes what it bought.
     if (option) Object.assign(ticket, { instrument_type: "OPTION", open_close: data.side === "BUY" ? "OPEN" : "CLOSE" });
-    for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset"]) {
+    for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "target_price"]) {
       const label = $(`#ticket [name="${name}"]`).closest("label");
-      if (label.dataset.for.split(" ").includes(type) && data[name].trim() !== "") ticket[name] = data[name].trim();
+      if (!label.hidden && data[name].trim() !== "") ticket[name] = data[name].trim();
+    }
+    const request = { ticket };
+    if (!option && data.side === "BUY" && type === "LIMIT" && (data.exit_stop.trim() !== "" || data.exit_target.trim() !== "")) {
+      // A target without a stop is sent as it is, so the program refuses it with its own reason.
+      request.exit = { stop_price: data.exit_stop.trim() };
+      if (data.exit_target.trim() !== "") request.exit.target_price = data.exit_target.trim();
     }
     if (state && state.mode === "AUTO_EXECUTE") {
       // In fully automatic mode recording IS confirming: ask first, exactly as for the Confirm button.
-      pendingTicket = ticket;
+      pendingTicket = request;
       $("#answer").replaceChildren(el("div", { class: "verdict-no" }, el("p", null, t("ask.auto")),
-        el("div", { class: "rowactions" }, button(t("b.yes"), "go", () => command("ticket", { ticket: pendingTicket })),
+        el("div", { class: "rowactions" }, button(t("b.yes"), "go", () => command("ticket", pendingTicket)),
           button(t("b.no"), "", () => { pendingTicket = null; $("#answer").replaceChildren(); }))));
       return;
     }
-    command("ticket", { ticket });
+    command("ticket", request);
   });
   showFields();
   applyLanguage();

@@ -147,10 +147,10 @@ def message_for(kind, payload):
         return True, "⚠️ 收盘前的撤单作业出错，系统的挂单可能没有撤掉，请在 App 中核对。"
     if kind == "CLOSE_OF_DAY_PENDING":
         return True, f"⚠️ 收盘前仍有 {_clip(payload.get('unconfirmed'), 6)} 张本系统的订单没有确认结束，请在 App 中核对。"
-    if kind in ("TRIGGER_UNPROTECTED", "TRIGGER_CHILD_NOT_SENT") or (kind == "TICKET_STATUS" and status in ("TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID")):
+    if kind in ("TRIGGER_UNPROTECTED", "TRIGGER_CHILD_NOT_SENT") or (kind == "TICKET_STATUS" and status in ("TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID", "NOT_ARMED")):
         return True, "⚠️ 有一张止损单目前没有在保护持仓" + (f"（{reason}）" if reason else "") + "，请查看面板。"
     if kind == "TRIGGER_FIRED":
-        return True, "🔔 一张止损单触发了" + (f"，警告：{_clip(payload.get('warning'), 80)}" if payload.get("warning") else "") + "。"
+        return True, ("🔔 一张票据到了目标价" if payload.get("by") == "TARGET" else "🔔 一张止损单触发了") + (f"，警告：{_clip(payload.get('warning'), 80)}" if payload.get("warning") else "") + "。"
     if kind == "PROPOSAL_STATUS" and status == "AWAITING_CONFIRMATION":
         return True, "🔔 策略有一条建议在等你确认，请打开面板。过时不候。"
     if kind == "TICKET_STATUS" and status in ("SENT", "TRIGGERED_ORDER_SENT"):

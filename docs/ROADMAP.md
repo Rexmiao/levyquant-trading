@@ -18,7 +18,7 @@ A quantitative trading system for personal use. It runs on the moomoo paper acco
 | Layer | Purpose | Current state |
 | --- | --- | --- |
 | 1. Broker connection | Read the account, place orders, cancel orders | The read-only path and the acceptance, read-back and cancellation of one limit buy order have passed against the real paper account; fills and sells have not gone through acceptance on the real paper account |
-| 2. Order functions | The various order types | Limit tickets, stop, stop-limit, trailing stop and trailing stop-limit are connected to the runner (verified offline); market, pre-market and after-hours, and bracket orders are not open |
+| 2. Order functions | The various order types | Limit tickets, stop, stop-limit, trailing stop and trailing stop-limit are connected to the runner (verified offline); a sell stop can carry a target and wait for its buy to fill; market, pre-market and after-hours orders, and bracket orders held at the broker, are not open |
 | 3. Risk control and ledger | Pre-order checks, bookkeeping, reconciliation after restart | Limits are given by the user's limits file; without a file it is still 1 share and 1000 US dollars per order |
 | 4. Strategies and signals | The machine produces signals | Only one five-minute momentum rule |
 | 5. Natural language to actions | An idea becomes an executable plan | Not started |

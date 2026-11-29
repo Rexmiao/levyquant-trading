@@ -1392,7 +1392,7 @@ class TradingRuntime:
                 # A person has 120 seconds to confirm, so in that mode the loop looks for
                 # queued confirmations every few seconds instead of every half minute.
                 # Open tickets (a confirmed limit order, an armed stop) also need a look every few seconds.
-                open_tickets = self.db.execute("SELECT 1 FROM tickets WHERE status IN ('PENDING_SEND','ARMED','TRIGGERED') LIMIT 1").fetchone()
+                open_tickets = self.db.execute("SELECT 1 FROM tickets WHERE status IN ('PENDING_SEND','ARMED','TRIGGERED','WAITING_FOR_FILL') LIMIT 1").fetchone()
                 step = 5 if self.policy()["mode"] == "CONFIRM_BEFORE_SEND" or open_tickets else 30
                 sleeper(min(step, max(.1, (wake-_at(self.clock())).total_seconds())))
                 self.heartbeat()

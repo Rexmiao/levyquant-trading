@@ -28,7 +28,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", 
          "/style.css": ("style.css", "text/css; charset=utf-8"), "/favicon.svg": ("favicon.svg", "image/svg+xml")}
 MAX_BODY = 16 * 1024
 TICKET_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price", "trail_type",
-                 "trail_value", "limit_offset", "instrument_type", "open_close")
+                 "trail_value", "limit_offset", "instrument_type", "open_close", "target_price")
 _UNKNOWN = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
 
 
@@ -158,7 +158,16 @@ def _act(runtime, action, body):
         fields = body.get("ticket")
         if not isinstance(fields, dict) or not set(fields) <= set(TICKET_FIELDS):
             return {"status": "REJECTED", "reason": "UNKNOWN_TICKET_FIELD"}
-        return runtime.desk.submit(fields)
+        leaving = body.get("exit")
+        if leaving is None:
+            return runtime.desk.submit(fields)
+        # A buy with its exit: two tickets, the second waiting for the first to fill.
+        if not isinstance(leaving, dict) or not set(leaving) <= {"stop_price", "target_price"} or "stop_price" not in leaving:
+            return {"status": "REJECTED", "reason": "UNKNOWN_TICKET_FIELD"}
+        result = runtime.desk.submit_with_exit(fields, stop_price=leaving["stop_price"], target_price=leaving.get("target_price"))
+        if result["status"] == "REJECTED":
+            return {"status": "REJECTED", "reason": result["reason"], **({"warning": result["note"]} if "note" in result else {})}
+        return {**result["entry"], "exit_ticket_id": result["exit"]["ticket_id"], "exit_order": result["exit"]["order"]}
     if action in ("ticket-confirm", "ticket-cancel", "confirm"):
         identifier = body.get("id")
         if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
