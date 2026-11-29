@@ -1399,9 +1399,18 @@ class TradingRuntime:
                 self._close_of_day_in_loop()
                 self._process_confirmation_requests()
                 self._watch_step(self.desk.run)
+                self._watch_step(self._price_alerts_step)
                 if self.paper_adapter is not None and self._working_intents():
                     self._watch_step(self.monitor_once)
         return outcomes
+
+    def _price_alerts_step(self):
+        """Look at the user's price alerts. A reminder path only: it reads quotes and writes notes."""
+        from .price_alerts import PriceAlerts
+        result = PriceAlerts(self).check()
+        if result.get("reached"):
+            self.notify_pending()                            # a price that was reached is told at once, not at the next bar
+        return result
 
     def close(self):
         self.db.close()

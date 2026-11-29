@@ -79,6 +79,19 @@ def parser():
                         ("target", "The price the source expects")):
         idea.add_argument("--" + level, dest="idea_" + level, help=text + ". Shown with the idea; never an order")
     commands.add_parser("ideas", help="List recorded ideas")
+    alert = commands.add_parser("alert-add", help="A price alert: ring the phone when a stock is at or beyond a price. A reminder, never an "
+                                                  "order. It is watched only while the watch loop runs with quotes")
+    alert.add_argument("--symbol", dest="alert_symbol", required=True)
+    alert_side = alert.add_mutually_exclusive_group(required=True)
+    alert_side.add_argument("--above", dest="alert_above", help="Ring when the price is at or above this")
+    alert_side.add_argument("--below", dest="alert_below", help="Ring when the price is at or below this")
+    alert.add_argument("--note", dest="alert_note", default="", help="A few words shown with the alert")
+    commands.add_parser("alerts", help="List price alerts")
+    switch = commands.add_parser("phone-confirm", help="Allow or forbid saying yes from the phone to an order that already waits for "
+                                                       "confirmation. Off by default. Nothing new can ever be started from the phone")
+    switch.add_argument("phone_confirm", choices=["on", "off", "status"])
+    sub = commands.add_parser("alert-remove", help="Remove a price alert")
+    sub.add_argument("alert_id")
     limits = commands.add_parser("limits", help="Show your limits file, or change its numbers without editing JSON. The file is the one given "
                                                 "with --policy, or %%LOCALAPPDATA%%\\TradingSystem\\limits.json. A running watch loop keeps "
                                                 "its old limits until restarted")
@@ -343,8 +356,10 @@ def main(argv=None):
                             listener_lock = single.hold(Path(notify.settings_path()).with_name("telegram-listener.lock"))
                         if settings is not None:
                             from trading_system import phone_view
-                            listen = lambda seconds: telegram_commands.listen(folder, seconds, settings=settings,
-                                                                             view=lambda what: phone_view.text(folder, what))
+                            listen = lambda seconds: telegram_commands.listen(
+                                folder, seconds, settings=settings, view=lambda what: phone_view.text(folder, what),
+                                price_alert=lambda symbol, side, price: phone_view.set_price_alert(folder, symbol, side, price),
+                                confirm=lambda code: phone_view.confirm(folder, code))
                     except Exception:
                         listen = None                        # notices are not set up, or their settings cannot be read: just wait
                     value = external_store.collect(folder, every=args.every, send=external_store._telegram(), listen=listen,
@@ -552,6 +567,21 @@ def main(argv=None):
                 if args.instrument_type != "EQUITY":
                     fields["instrument_type"] = args.instrument_type
                 value = runtime.desk.submit(fields)
+            elif args.command == "phone-confirm":
+                from trading_system.phone_confirm import PhoneConfirm
+                gate = PhoneConfirm(runtime)
+                value = (gate.set(args.phone_confirm == "on") if args.phone_confirm != "status"
+                         else {"status": "PHONE_CONFIRM_ON" if gate.enabled() else "PHONE_CONFIRM_OFF", "orders_submitted": False})
+            elif args.command in ("alert-add", "alerts", "alert-remove"):
+                from trading_system.price_alerts import PriceAlerts
+                alerts = PriceAlerts(runtime)
+                if args.command == "alert-add":
+                    value = alerts.add(symbol=args.alert_symbol.upper(), side="ABOVE" if args.alert_above is not None else "BELOW",
+                                       price=args.alert_above if args.alert_above is not None else args.alert_below, note=args.alert_note)
+                elif args.command == "alerts":
+                    value = {"status": "OK", "alerts": alerts.list(), "watched": alerts.watched(), "orders_submitted": False}
+                else:
+                    value = alerts.remove(args.alert_id)
             elif args.command in ("idea", "ideas", "idea-dismiss", "idea-take", "idea-import"):
                 from trading_system.ideas import IdeaBook
                 book = IdeaBook(runtime)

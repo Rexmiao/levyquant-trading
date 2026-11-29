@@ -13,25 +13,73 @@ from __future__ import annotations
 
 from .runtime import RuntimeConfig, TradingRuntime, resolve_runtime_dir
 
-KINDS = ("positions", "tickets", "ideas", "system")
+KINDS = ("positions", "tickets", "ideas", "system", "prices")
 MAX_ROWS = 8
 _VIEW = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}
+
+
+NO_LEDGER = "这台电脑上还没有交易账本。先在电脑上运行一次 status 或启动面板。"
+
+
+def _opener(runtime_dir, *, with_limits=False):
+    """How to open the ledger as the panel does, or None when there is none. Never creates one."""
+    folder = resolve_runtime_dir(runtime_dir)
+    if not (folder / "journal.sqlite3").is_file():
+        return None
+    from .ui import panel_config
+    policy = None
+    if with_limits:
+        # A confirmation is checked against the owner's limits, so they are loaded where the panel launcher looks for them.
+        import os
+        from pathlib import Path
+        from . import limits_file
+        path = Path(os.environ["TRADING_LIMITS_FILE"]) if os.environ.get("TRADING_LIMITS_FILE") else limits_file.default_path()
+        try:
+            policy = limits_file.load(path) if path is not None else None
+        except limits_file.LimitsError:
+            policy = None
+    config = panel_config(RuntimeConfig(runtime_dir=folder, policy=policy))
+    return lambda: TradingRuntime(config)
 
 
 def text(runtime_dir, what, *, open_runtime=None):
     """One short text. ``what`` is one of KINDS."""
     if what not in KINDS:
         raise ValueError("unknown view")
+    open_runtime = open_runtime or _opener(runtime_dir)
     if open_runtime is None:
-        folder = resolve_runtime_dir(runtime_dir)
-        if not (folder / "journal.sqlite3").is_file():
-            # Reading must never create a ledger: an empty one would look like "no positions".
-            return "这台电脑上还没有交易账本。先在电脑上运行一次 status 或启动面板。"
-        from .ui import panel_config
-        config = panel_config(RuntimeConfig(runtime_dir=folder))
-        open_runtime = lambda: TradingRuntime(config)
+        # Reading must never create a ledger: an empty one would look like "no positions".
+        return NO_LEDGER
     with open_runtime() as runtime:
         return _TEXTS[what](runtime)
+
+
+def set_price_alert(runtime_dir, symbol, side, price, *, open_runtime=None):
+    """A price alert asked for from the phone. A reminder; the same note the panel and the command write."""
+    from .price_alerts import PriceAlerts
+    open_runtime = open_runtime or _opener(runtime_dir)
+    if open_runtime is None:
+        return NO_LEDGER
+    with open_runtime() as runtime:
+        alerts = PriceAlerts(runtime)
+        result = alerts.add(symbol=symbol, side=side, price=price, note="from the phone")
+        if result["status"] == "REJECTED":
+            reasons = {"ALERT_ALREADY_SET": "这个提醒已经设过了。", "TOO_MANY_ALERTS": "价格提醒太多了，先删掉几个。",
+                       "INVALID_ALERT_SYMBOL": "代码写法不对。", "INVALID_ALERT_PRICE": "价格写法不对。"}
+            return "没有设置：" + reasons.get(result["reason"], result["reason"])
+        words = f"已设置：{symbol} {'高于' if side == 'ABOVE' else '低于'} {price} 时提醒。这只是提醒，不是订单。"
+        return words + ("" if alerts.watched() else "\n注意：盯盘循环现在没有运行，它运行并有行情时才会盯这个价位。")
+
+
+def confirm(runtime_dir, code, *, open_runtime=None):
+    """The owner's "confirm" from the phone: without a code, what waits; with one, yes to that item. Off unless switched on."""
+    from .phone_confirm import PhoneConfirm
+    open_runtime = open_runtime or _opener(runtime_dir, with_limits=True)
+    if open_runtime is None:
+        return NO_LEDGER
+    with open_runtime() as runtime:
+        gate = PhoneConfirm(runtime)
+        return gate.offer() if code is None else gate.redeem(code)
 
 
 def _positions(runtime):
@@ -76,4 +124,22 @@ def _system(runtime):
     return "\n".join(lines)
 
 
-_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system}
+def _prices(runtime):
+    from .price_alerts import PriceAlerts
+    alerts = PriceAlerts(runtime)
+    rows = alerts.list(limit=MAX_ROWS * 2)
+    if not rows:
+        return "没有价格提醒。发“价格 NVDA 高于 200”可以设一个。"
+    lines, watched = ["价格提醒："], alerts.watched()
+    for row in rows[:MAX_ROWS * 2]:
+        side = "高于" if row["side"] == "ABOVE" else "低于"
+        if row["status"] == "ACTIVE":
+            lines.append(f"- {'在盯' if watched else '已设'}：{row['symbol']} {side} {row['price']}")
+        else:
+            lines.append(f"- 已到：{row['symbol']} {side} {row['price']}（当时 {row['seen_price']}）")
+    if not watched:
+        lines.append("盯盘循环现在没有运行，价位暂时没有人盯。")
+    return "\n".join(lines)
+
+
+_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices}

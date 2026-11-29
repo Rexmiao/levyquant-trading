@@ -25,6 +25,7 @@ Closing a window stops it. They also pause while the computer sleeps.
 | Tickets | The orders you recorded and their state | Record, confirm, withdraw (stocks and options) |
 | Positions and result | What the system holds, today's and the total result | — |
 | Research ideas | Notes left by research done elsewhere | Record one, set it aside, mark it taken up, copy it into the ticket form |
+| Price alerts | Your alerts and whether they are being watched | Set or remove one; the switch for confirming from the phone |
 | Other markets | Each group's move since the last US close, and every venue on its own | Thresholds, when alerts apply, on or off, groups, which codes are read |
 | Daily report | What was cancelled before the close, the day's result | — |
 
@@ -40,9 +41,11 @@ Send your bot one of these and it answers within seconds. The collector window m
 | `when closed` / `when weekend` | Alerts whenever the US market is closed, or on weekends and holidays only |
 | `positions` | What the system holds and its result (from the ledger, no live prices) |
 | `tickets` · `ideas` · `system` | The latest tickets, the open research ideas, whether the watch loop runs |
+| `prices` · `price NVDA above 200` | Your price alerts; set one |
+| `confirm` | Only if you turned it on at the computer: say yes to an order that is waiting, with a one-time code |
 | `help` | This list |
 
-From the phone you can read, and change reminders. You cannot place or confirm an order, or pause trading.
+From the phone you can read, and change reminders. You cannot place an order or pause trading. Confirming is off until you run `phone-confirm on` at the computer.
 
 ## 4. Which notices you get
 

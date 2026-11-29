@@ -55,21 +55,28 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
          "持仓 / positions：本系统的持仓和盈亏（来自账本，不含实时报价）\n"
          "票据 / tickets：最近的票据和状态\n"
          "想法 / ideas：待定的研究想法（含入场、止损、目标价）\n"
-         "状态 / status：各组现在的涨跌和提醒阈值\n\n"
+         "状态 / status：各组现在的涨跌和提醒阈值\n"
+         "价格 / prices：你设的价格提醒\n\n"
          "【改提醒设置】\n"
          "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
          "提醒 开 / 提醒 关：打开或关闭提醒（读数照常记录）\n"
-         "时段 周末 / 时段 休市：只在周末和假期提醒，或美股休市时都提醒\n\n"
+         "时段 周末 / 时段 休市：只在周末和假期提醒，或美股休市时都提醒\n"
+         "价格 NVDA 高于 200 / price NVDA below 150：某只股票到价时提醒（盯盘循环运行时才盯）\n\n"
+         "【确认订单（默认关闭，要先在电脑上打开）】\n"
+         "确认 / confirm：列出等你确认的订单，每个带一个四位确认码\n"
+         "确认 4821：同意那一笔。确认码五分钟内有效，只能用一次\n\n"
          "【会自动推送给你的】\n"
          "会响：订单结果不明、当日亏损到线、止损没有在保护、盯盘停止（包括被强行关掉或电脑死机）、休市时某组涨跌超过阈值\n"
          "静音：开盘前一小时内的简报、订单发出、成交、每日结果、记下一条研究想法\n\n"
          "【手机上不能做的】\n"
-         "下单、确认或撤回订单、暂停或恢复交易、改限额。这些要在电脑的面板上做。\n\n"
+         "下单、撤回订单、暂停或恢复交易、改限额。这些要在电脑的面板上做。\n\n"
          "电脑上的采集窗口开着，这些才有回复；发出超过两分钟还没被处理的指令不会补执行。")
 # Words that only read. They are answered by a function the caller passes in; this module cannot open the ledger itself.
 _VIEWS = {"positions": "positions", "position": "positions", "持仓": "positions", "仓位": "positions", "盈亏": "positions", "pnl": "positions",
           "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
-          "system": "system", "系统": "system"}
+          "system": "system", "系统": "system", "prices": "prices", "price": "prices", "价格": "prices", "价格提醒": "prices"}
+_PRICE = re.compile(r"(?:price|价格)\s+([A-Za-z][A-Za-z0-9.\-]{0,11})\s+(above|below|高于|低于|>=?|<=?)\s*([0-9]{1,6}(?:\.[0-9]{1,4})?)\Z", re.IGNORECASE)
+_CONFIRM = re.compile(r"(?:confirm|确认)(?:\s+([0-9]{4}))?\Z", re.IGNORECASE)
 _SET = re.compile(r"(?:/?set|阈值|门槛)\s+([A-Za-z][A-Za-z0-9]{0,19})\s*=?\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%?\Z", re.IGNORECASE)
 _SWITCH = {"on": True, "开": True, "打开": True, "开启": True, "off": False, "关": False, "关闭": False}
 _WHEN = {"weekend": "weekend_windows", "周末": "weekend_windows", "closed": "whenever_closed", "休市": "whenever_closed"}
@@ -94,7 +101,7 @@ def describe(runtime_dir, now):
     return "\n".join(lines)
 
 
-def handle(runtime_dir, text, *, now, view=None):
+def handle(runtime_dir, text, *, now, view=None, price_alert=None, confirm=None):
     """Carry out one command and return the answer. Never raises: a refusal is an answer too.
 
     ``view`` reads the system's own book for the read-only words. Without it
@@ -112,6 +119,21 @@ def handle(runtime_dir, text, *, now, view=None):
                 return "现在读不到账本，稍后再试。"
         if lowered in ("help", "帮助", "start", "?", "？"):
             return GUIDE
+    wanted = _PRICE.fullmatch(words.lstrip("/")) if price_alert is not None else None
+    if wanted:
+        # A reminder about a price: within what the phone may set. The caller's function writes it; this module cannot.
+        side = "ABOVE" if wanted.group(2).lower() in ("above", "高于", ">", ">=") else "BELOW"
+        try:
+            return str(price_alert(wanted.group(1).upper(), side, wanted.group(3)))
+        except Exception:
+            return "现在写不了账本，稍后再试。"
+    asked = _CONFIRM.fullmatch(words.lstrip("/")) if confirm is not None else None
+    if asked:
+        # "Yes" to something that already waits, and only when the owner switched this on at the computer.
+        try:
+            return str(confirm(asked.group(1)))
+        except Exception:
+            return "现在读不到账本，稍后再试。"
     try:
         if lowered in ("status", "状态", "读数", "readings", "alerts", "提醒"):
             return describe(runtime_dir, now)
@@ -140,7 +162,7 @@ def _state_path():
     return None if path is None else Path(path).with_name("telegram-commands.json")
 
 
-def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None, view=None):
+def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None, view=None, price_alert=None, confirm=None):
     """Read the messages waiting for the bot once, carry out the owner's commands, answer each. Returns a small summary.
 
     ``wait_seconds`` asks Telegram to hold the request open until a message
@@ -183,7 +205,7 @@ def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None, view=N
         if offset is None or too_old or handled >= MAX_COMMANDS_PER_POLL:
             skipped += 1                                     # waiting from before the listener ran, or too many at once: not carried out
             continue
-        reply = handle(runtime_dir, message["text"], now=now, view=view)
+        reply = handle(runtime_dir, message["text"], now=now, view=view, price_alert=price_alert, confirm=confirm)
         handled += 1
         try:
             notify.send(settings, reply, urgent=False, post=post)
@@ -200,7 +222,7 @@ def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None, view=N
     return {"status": "TELEGRAM_COMMANDS_POLLED", "handled": handled, "ignored": ignored, "skipped": skipped}
 
 
-def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=None, view=None):
+def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=None, view=None, price_alert=None, confirm=None):
     """Listen for commands for about ``seconds`` seconds, then return. Used by the collector between two snapshots."""
     import time
     monotonic = monotonic or time.monotonic
@@ -210,6 +232,6 @@ def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=N
         if remaining <= 0:
             return handled
         try:
-            handled += poll(runtime_dir, settings=settings, wait_seconds=max(1, min(20, int(remaining))), post=post, clock=clock, view=view).get("handled", 0)
+            handled += poll(runtime_dir, settings=settings, wait_seconds=max(1, min(20, int(remaining))), post=post, clock=clock, view=view, price_alert=price_alert, confirm=confirm).get("handled", 0)
         except notify.NotifyError:
             time.sleep(min(5, max(0, remaining)))            # Telegram unreachable: wait a little, the snapshot schedule goes on

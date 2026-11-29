@@ -89,8 +89,24 @@ def snapshot(runtime, *, limits_editable=False):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "limits_editable": bool(limits_editable), "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "ideas": _ideas(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
+
+
+def _phone_confirm(runtime):
+    from .phone_confirm import PhoneConfirm
+    try:
+        return PhoneConfirm(runtime).enabled()
+    except Exception:
+        return False
+
+
+def _price_alerts(runtime):
+    from .price_alerts import PriceAlerts
+    try:
+        return PriceAlerts(runtime).list()
+    except Exception:
+        return []
 
 
 def _ideas(runtime):
@@ -173,6 +189,24 @@ def _act(runtime, action, body):
         except external_alerts.ExternalDataError as error:
             return {"status": "REJECTED", "reason": error.code}
         return {"status": "EXTERNAL_SETTINGS_SAVED"}
+    if action == "phone-confirm":
+        # The owner's switch for saying yes from the phone. Turning it on or off sends nothing.
+        from .phone_confirm import PhoneConfirm
+        if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+            return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+        return PhoneConfirm(runtime).set(body["enabled"])
+    if action in ("price-alert-add", "price-alert-remove"):
+        # A reminder about a price. Setting or removing one never makes an order.
+        from .price_alerts import PriceAlerts
+        alerts = PriceAlerts(runtime)
+        if action == "price-alert-add":
+            if set(body) - {"note"} != {"symbol", "side", "price"}:
+                return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+            return alerts.add(symbol=body["symbol"], side=body["side"], price=body["price"], note=body.get("note", ""))
+        identifier = body.get("id")
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
+            return {"status": "REJECTED", "reason": "INVALID_ID"}
+        return alerts.remove(identifier)
     if action in ("idea-add", "idea-dismiss", "idea-take"):
         # Notes about research. Recording, setting aside or marking one never makes an order.
         from .ideas import IdeaBook

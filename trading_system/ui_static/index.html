@@ -17,6 +17,7 @@
     <a href="#working" data-i18n="nav.working">Working orders</a>
     <a href="#book" data-i18n="nav.book">Positions</a>
     <a href="#ideas" data-i18n="nav.ideas">Ideas</a>
+    <a href="#pricealerts" data-i18n="nav.pa">Alerts</a>
     <a href="#external" data-i18n="nav.ext">Other markets</a>
     <a href="#report" data-i18n="nav.report">Daily report</a>
   </nav>
@@ -166,6 +167,27 @@
       </form>
     </details>
     <p id="idea-answer" class="fine" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" id="pricealerts">
+    <h2 data-i18n="pa.title">Price alerts</h2>
+    <p class="fine" data-i18n="pa.note">Ring the phone when a stock is at or beyond a price. A reminder, never an order. The price is watched only while the watch loop runs with quotes.</p>
+    <div class="scroll"><table>
+      <thead><tr><th data-i18n="idea.symbol">Symbol</th><th data-i18n="pa.when">Ring when</th><th data-i18n="idea.state">State</th><th data-i18n="pa.memo">Note</th><th></th></tr></thead>
+      <tbody id="pa-rows"></tbody></table></div>
+    <p class="empty" id="pa-empty" hidden data-i18n="pa.none">No price alerts.</p>
+    <form id="pa-form" class="controls" autocomplete="off">
+      <label><span data-i18n="idea.symbol">Symbol</span><input name="symbol" type="text" maxlength="12" spellcheck="false" placeholder="NVDA"></label>
+      <label><span data-i18n="pa.when">Ring when</span>
+        <select name="side"><option value="ABOVE" data-i18n="pa.ABOVE">at or above</option><option value="BELOW" data-i18n="pa.BELOW">at or below</option></select></label>
+      <label><span data-i18n="pa.price">Price (USD)</span><input name="price" type="text" inputmode="decimal" maxlength="12"></label>
+      <label class="grow"><span data-i18n="pa.memo">Note</span><input name="note" type="text" maxlength="120"></label>
+      <button type="submit" data-i18n="pa.add">Set the alert</button>
+    </form>
+    <p id="pa-answer" class="fine" aria-live="polite"></p>
+    <h3 data-i18n="pc.title">Saying yes from the phone</h3>
+    <p class="fine" data-i18n="pc.note">Off unless you turn it on. When on, the word "confirm" sent to your bot lists what is waiting for your confirmation, each with a four-digit code that works once and for five minutes; sending the code says yes to that one item. Nothing new can be started from the phone, and the limits still apply. Whoever holds your Telegram account while this is on could say yes to an order that is already waiting.</p>
+    <label class="check"><input type="checkbox" id="pc-enabled"> <span data-i18n="pc.enable">Allow confirming from the phone</span></label>
   </section>
 
   <section class="panel" id="external">

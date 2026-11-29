@@ -43,6 +43,11 @@ const ZH = {
   "idea.site": "打开研究站", "idea.sitenote": "在新标签页打开。面板不从那里读取任何东西：在那里看到的内容只是备注，除非你自己记录一张票据。", "idea.lookup": "查研究",
   "idea.entry": "入场价（可不填）", "idea.stop": "止损价（可不填）", "idea.target": "目标价（可不填）",
   "idea.l.entry": "入场", "idea.l.stop": "止损", "idea.l.target": "目标", "idea.ticket": "票据：",
+  "nav.pa": "价格提醒", "pa.title": "价格提醒", "pa.note": "某只股票到了或越过某个价位时让手机响。只是提醒，不是订单。只有盯盘循环运行并有行情时才会盯这个价位。",
+  "pa.when": "什么时候响", "pa.memo": "备注", "pa.none": "没有价格提醒。", "pa.ABOVE": "到或高于", "pa.BELOW": "到或低于", "pa.price": "价格（美元）", "pa.add": "设置提醒",
+  "pa.s.watching": "在盯", "pa.s.waiting": "已保存；盯盘循环没有运行，暂时没人盯", "pa.s.reached": "已到，当时",
+  "pc.title": "在手机上说“同意”", "pc.enable": "允许在手机上确认",
+  "pc.note": "默认关闭，由你打开。打开后，给机器人发“确认”会列出等你确认的订单，每个带一个四位确认码，五分钟内有效、只能用一次；发这个确认码就是同意那一笔。手机上不能发起任何新的东西，限额照样生效。打开期间，拿到你 Telegram 账号的人可以对已经在等的订单说同意。",
   "idea.LONG": "看多", "idea.EXIT": "退出", "idea.WATCH": "关注", "idea.use": "用它开一张票据", "idea.taken": "已采纳", "idea.dismiss": "搁置",
   "idea.s.NEW": "待定", "idea.s.TAKEN": "已采纳", "idea.s.DISMISSED": "已搁置", "idea.s.EXPIRED": "已过期", "idea.saved": "已保存。",
   "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
@@ -91,6 +96,7 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "pa.s.watching": "being watched", "pa.s.waiting": "saved; no watch loop is running, so nobody is watching it", "pa.s.reached": "reached at",
   "idea.lookup": "research", "idea.l.entry": "entry", "idea.l.stop": "stop", "idea.l.target": "target", "idea.ticket": "ticket:",
   "idea.LONG": "Long", "idea.EXIT": "Exit", "idea.WATCH": "Watch", "idea.use": "Use for a ticket", "idea.taken": "Taken up", "idea.dismiss": "Set aside",
   "idea.s.NEW": "open", "idea.s.TAKEN": "taken up", "idea.s.DISMISSED": "set aside", "idea.s.EXPIRED": "expired", "idea.saved": "Saved.",
@@ -365,6 +371,7 @@ function render() {
   }
 
   renderIdeas(state.ideas || []);
+  renderPriceAlerts(state);
   renderExternal(state);
 
 
@@ -379,6 +386,25 @@ function render() {
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
 const RESEARCH_SITE = "https://research.levyquant.ai/";
+function renderPriceAlerts(state) {
+  const alerts = state.price_alerts || [];
+  $("#pa-empty").hidden = alerts.length > 0;
+  $("#pa-rows").replaceChildren(...alerts.map((alert) => {
+    const active = alert.status === "ACTIVE";
+    const stateText = active ? t(state.watch_loop_running ? "pa.s.watching" : "pa.s.waiting") : t("pa.s.reached") + " " + (alert.seen_price || "");
+    return el("tr", active ? null : { class: "done" }, el("th", { scope: "row", class: "mono nowrap" }, alert.symbol),
+      el("td", { class: "mono nowrap" }, t("pa." + alert.side) + " " + alert.price), el("td", null, stateText), el("td", null, alert.note || ""),
+      el("td", null, active ? button("×", "ghost", () => ideaAction("price-alert-remove", { id: alert.alert_id }, null, "#pa-answer")) : ""));
+  }));
+  $("#pc-enabled").checked = Boolean(state.phone_confirm);
+}
+function addPriceAlert(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target).entries());
+  const body = { symbol: data.symbol.trim().toUpperCase(), side: data.side, price: data.price.trim() };
+  if (data.note.trim()) body.note = data.note.trim();
+  ideaAction("price-alert-add", body, () => event.target.reset(), "#pa-answer");
+}
 const LIMIT_FIELDS = ["max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss"];
 let limitsDirty = false;
 async function saveLimits(event) {
@@ -435,13 +461,13 @@ function useIdea(idea) {
   $("#new").scrollIntoView();
   form.elements.quantity.focus();
 }
-async function ideaAction(action, body, done) {
+async function ideaAction(action, body, done, where = "#idea-answer") {
   if (busy) return;
   busy = true;
   let result;
   try { result = await api("/api/act/" + action, body); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
   const refused = result.status === "REJECTED" || result.status === "FAILED" || result.change;
-  $("#idea-answer").textContent = refused ? t("alerts.failed") + (result.reason || result.change || result.status) : t("idea.saved");
+  $(where).textContent = refused ? t("alerts.failed") + (result.reason || result.change || result.status) : t("idea.saved");
   if (!refused && done) done();
   await refresh();
 }
@@ -566,6 +592,8 @@ function start() {
   $("#alert-form").addEventListener("submit", saveAlertSettings);
   $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
   $("#idea-form").addEventListener("submit", addIdea);
+  $("#pa-form").addEventListener("submit", addPriceAlert);
+  $("#pc-enabled").addEventListener("change", (event) => ideaAction("phone-confirm", { enabled: event.target.checked }, null, "#pa-answer"));
   $("#limits-form").addEventListener("submit", saveLimits);
   $("#limits-form").addEventListener("input", () => { limitsDirty = true; $("#limits-answer").textContent = ""; });
   $("#group-form").addEventListener("submit", addGroup);

@@ -192,3 +192,10 @@ button.langswitch[aria-checked="false"] span[data-lang="en"], button.langswitch[
 #limits-edit { margin-top: 12px; }
 #limits-edit summary { cursor: pointer; }
 #limits-edit .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
+#pricealerts .controls { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin: 14px 0 6px; }
+#pricealerts .controls label { display: flex; flex-direction: column; gap: 4px; }
+#pricealerts .controls label.grow { flex: 1 1 260px; }
+#pricealerts h3 { margin: 22px 0 8px; }
+#pricealerts label.check { display: flex; align-items: center; gap: 8px; }
+#pricealerts tr.done { opacity: 0.55; }
+#pricealerts th { white-space: nowrap; }

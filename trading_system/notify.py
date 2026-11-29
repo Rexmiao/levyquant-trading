@@ -167,6 +167,11 @@ def message_for(kind, payload):
         if kind == "DAILY_CANCEL_REPORT" and payload.get("final") is not True:
             return None                                # the provisional versions would repeat; the final one is sent
         return False, ("📊 " if kind == "DAILY_RESULT_REPORT" else "🧾 ") + _clip(payload["text"], MAX_TEXT)
+    if kind == "PRICE_ALERT":
+        side = "高于" if payload.get("side") == "ABOVE" else "低于"
+        note = _clip(payload.get("note", ""), 120)
+        return True, (f"🔔 {_clip(payload.get('symbol'), 16)} 现价 {_clip(payload.get('seen_price'), 16)}，已{side}你设的 {_clip(payload.get('price'), 16)}。"
+                      + (f"备注：{note}。" if note else "") + "这只是提醒，不是订单。")
     if kind == "IDEA_RECORDED":
         direction = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}.get(payload.get("direction"), "")
         return False, (f"💡 记下一条研究想法：{_clip(payload.get('symbol'), 16)} {direction}，来源 {_clip(payload.get('source'), 40)}，"
