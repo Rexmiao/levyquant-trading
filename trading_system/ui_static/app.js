@@ -35,6 +35,11 @@ const ZH = {
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
   "alerts.test": "发一条测试消息到我的手机", "alerts.testsent": "已发出，请看手机。", "alerts.testfailed": "没有发出：",
   "alerts.nonotice": "还没有设置手机通知，提醒只会写进文件。",
+  "nav.ideas": "想法", "idea.title": "研究想法", "idea.note": "别处做的研究留下的记录。想法永远不是订单：想据此行动，就记录一张票据，它照常经过所有检查。",
+  "idea.symbol": "代码", "idea.direction": "看法", "idea.thesis": "理由", "idea.source": "来源", "idea.until": "有效期到", "idea.state": "状态",
+  "idea.none": "还没有记录任何想法。", "idea.add": "记录一条想法", "idea.addbutton": "记录这条想法", "idea.reference": "依据的报告或文件（可不填）",
+  "idea.LONG": "看多", "idea.EXIT": "退出", "idea.WATCH": "关注", "idea.use": "用它开一张票据", "idea.taken": "已采纳", "idea.dismiss": "搁置",
+  "idea.s.NEW": "待定", "idea.s.TAKEN": "已采纳", "idea.s.DISMISSED": "已搁置", "idea.s.EXPIRED": "已过期", "idea.saved": "已保存。",
   "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
   "alerts.enabled": "开启提醒", "alerts.save": "保存提醒设置", "alerts.saved": "已保存，下一次读数时生效。", "alerts.failed": "没有保存：",
   "alerts.note": "下一次读数时生效。这些是关于其他市场的提醒，不会下任何订单。起始值来自对 29 个周末的研究，你可以自己改。",
@@ -81,6 +86,8 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "idea.LONG": "Long", "idea.EXIT": "Exit", "idea.WATCH": "Watch", "idea.use": "Use for a ticket", "idea.taken": "Taken up", "idea.dismiss": "Set aside",
+  "idea.s.NEW": "open", "idea.s.TAKEN": "taken up", "idea.s.DISMISSED": "set aside", "idea.s.EXPIRED": "expired", "idea.saved": "Saved.",
   "alerts.testsent": "Sent. Look at your phone.", "alerts.testfailed": "Not sent: ",
   "alerts.nonotice": "Phone notices are not set up yet: alerts are only written to a file.",
   "alerts.saved": "Saved. It takes effect at the next snapshot.", "alerts.failed": "Not saved: ",
@@ -111,7 +118,8 @@ const EN = {
   "a.offline": "The panel cannot reach its local server, so what is shown may be out of date. Was it stopped in the terminal?",
   "ans.recorded": "Recorded. This is the exact text the program generated:",
   "ans.recorded.auto": "Recorded and confirmed (fully automatic mode). This is the exact text the program generated:",
-  "f.contracts": "Contracts", "f.contract": "Contract", "f.premium": "Limit (premium per share, USD)",
+  "f.quantity": "Shares", "f.symbol": "Symbol", "f.limit": "Limit price (USD)",
+  "f.contracts": "Contracts", "f.contract": "Contract","f.premium": "Limit (premium per share, USD)",
   "new.note.auto": "The mode is fully automatic: recording is confirming. After \"Yes\", the watch loop sends the order or starts watching the stop.",
   "new.note.alert": "The mode is alert only: a ticket is only recorded. It cannot be confirmed and is never sent.",
   "ask.auto": "The mode is fully automatic, so recording this ticket confirms it at once: the watch loop sends it to the paper account, or starts watching this stop. Confirm?", "ans.rejected": "Refused:", "ans.done": "Done:", "ans.failed": "It did not work:",
@@ -341,6 +349,7 @@ function render() {
     book.replaceChildren(...parts);
   }
 
+  renderIdeas(state.ideas || []);
   renderExternal(state);
 
 
@@ -353,6 +362,49 @@ function render() {
   }
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
+}
+function renderIdeas(ideas) {
+  $("#idea-empty").hidden = ideas.length > 0;
+  $("#idea-rows").replaceChildren(...ideas.map((idea) => {
+    const open = idea.status === "NEW";
+    const actions = !open ? "" : el("div", { class: "rowactions" },
+      idea.direction === "WATCH" ? "" : button(t("idea.use"), "", () => useIdea(idea)),
+      button(t("idea.taken"), "", () => ideaAction("idea-take", { id: idea.idea_id })),
+      button(t("idea.dismiss"), "ghost", () => ideaAction("idea-dismiss", { id: idea.idea_id })));
+    return el("tr", open ? null : { class: "done" }, el("th", { scope: "row", class: "mono nowrap" }, idea.symbol),
+      el("td", { class: "nowrap" }, t("idea." + idea.direction) + (idea.confidence ? " · " + idea.confidence : "")),
+      el("td", null, idea.thesis, idea.reference ? el("div", { class: "fine" }, idea.reference) : ""),
+      el("td", { class: "mono nowrap" }, idea.source), el("td", { class: "mono nowrap" }, idea.valid_until),
+      el("td", { class: "nowrap" }, t("idea.s." + idea.status)), el("td", null, actions));
+  }));
+}
+// Puts the idea's symbol and side into the ticket form. Nothing is recorded: the person still fills in and records the ticket.
+function useIdea(idea) {
+  const form = $("#ticket");
+  form.elements.instrument_type.value = "EQUITY";
+  form.elements.symbol.value = idea.symbol;
+  form.elements.side.value = idea.direction === "EXIT" ? "SELL" : "BUY";
+  showFields();
+  $("#new").scrollIntoView();
+  form.elements.quantity.focus();
+}
+async function ideaAction(action, body, done) {
+  if (busy) return;
+  busy = true;
+  let result;
+  try { result = await api("/api/act/" + action, body); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+  const refused = result.status === "REJECTED" || result.status === "FAILED" || result.change;
+  $("#idea-answer").textContent = refused ? t("alerts.failed") + (result.reason || result.change || result.status) : t("idea.saved");
+  if (!refused && done) done();
+  await refresh();
+}
+function addIdea(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target).entries());
+  const idea = { symbol: data.symbol.trim().toUpperCase(), direction: data.direction, thesis: data.thesis.trim(), source: data.source.trim().toLowerCase(),
+                 valid_until: data.valid_until };
+  if (data.reference.trim()) idea.reference = data.reference.trim();
+  ideaAction("idea-add", { idea }, () => event.target.reset());
 }
 let alertDirty = false;                 // the person is editing the alert table: a refresh must not overwrite what they typed
 function age(seconds) {
@@ -459,6 +511,7 @@ function start() {
   $('#ticket [name="instrument_type"]').addEventListener("input", showFields);
   $("#alert-form").addEventListener("submit", saveAlertSettings);
   $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
+  $("#idea-form").addEventListener("submit", addIdea);
   $("#group-form").addEventListener("submit", addGroup);
   $("#notify-test").addEventListener("click", async () => {
     if (busy) return;

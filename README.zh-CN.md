@@ -257,6 +257,19 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 
 面板是下达现有命令的第二种方式，不是第二条下单通道。它从不持有券商连接；不管启动时带了什么参数，它都不会改变运行方式、环境或账户；已确认的票据仍然由正在运行的盯盘循环发出。它只监听本机（`127.0.0.1`），拒绝指向其他主机名的请求，并且只接受它自己提供的页面发出的命令。按 Ctrl+C 停止。
 
+### 研究想法
+
+在别处做的研究（研究工具、别的项目、你自己的阅读）可以在这里留一条记录，集中存放并带日期。想法永远不是订单：想据此行动，就记录一张票据，它照常经过所有检查。
+
+```powershell
+& $py -m trading_system @common idea --symbol NVDA --direction LONG --thesis "需求仍然超过供给。" --source manual --valid-until 2026-12-15
+& $py -m trading_system @common ideas
+& $py -m trading_system @common idea-import C:\path\to\ideas.json
+& $py -m trading_system @common idea-dismiss <想法编号>
+```
+
+面板的"研究想法"一栏能做同样的事。研究工具要写的文件格式见 [IDEAS.zh-CN.md](docs/IDEAS.zh-CN.md)。
+
 ### 输出在哪里
 
 - 每条命令把结果以 JSON 打印出来。
@@ -277,7 +290,7 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 | | 内容 |
 | --- | --- |
 | **在真实模拟账户上验收过** | 账户的只读对账。一张 1 股限价买单被受理、读回并撤销。读取了过去一个交易日的真实五分钟 K 线。 |
-| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1371 项测试。 |
+| **只做过离线测试**（假券商、假报价） | 成交与卖出、订单票据、止损与跟踪止损、限额文件、收盘前任务、重启与恢复。共 1405 项测试。 |
 | **哪里都还没有验证** | 交易时段内的行为：正在形成的 K 线如何标注、报价是否新到足以据此行动、任何方式下完整运行一天。 |
 
 离线测试通过，不代表真实服务的行为相同。在你自己的模拟账户上验收之前，请把每一项"只做过离线测试"都当作未经证实。
@@ -293,6 +306,7 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 - [验证记录](docs/VALIDATION.zh-CN.md)：每一次测试运行和每一次对真实服务的核对。
 - [认证笔记](docs/AUTH_RESEARCH.zh-CN.md) 与 [moomoo 接口笔记](docs/MOOMOO_REST_API.zh-CN.md)：工作笔记，不是契约；以 moomoo 官方文档为准。
 - [期权设计方案](docs/OPTIONS_DESIGN.zh-CN.md)：期权（多头与空头）如何加入系统、在真实服务上实测到了什么、还有什么不知道。目前只实现了第一步的纯逻辑。
+- [研究想法](docs/IDEAS.zh-CN.md)：研究工具要写的格式，以及想法为什么不可能自己变成订单。
 - [信号协议](specs/signal.schema.json)：信号消息的字段和单位。
 
 ## 许可证

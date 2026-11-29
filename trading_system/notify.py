@@ -167,6 +167,10 @@ def message_for(kind, payload):
         if kind == "DAILY_CANCEL_REPORT" and payload.get("final") is not True:
             return None                                # the provisional versions would repeat; the final one is sent
         return False, ("📊 " if kind == "DAILY_RESULT_REPORT" else "🧾 ") + _clip(payload["text"], MAX_TEXT)
+    if kind == "IDEA_RECORDED":
+        direction = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}.get(payload.get("direction"), "")
+        return False, (f"💡 记下一条研究想法：{_clip(payload.get('symbol'), 16)} {direction}，来源 {_clip(payload.get('source'), 40)}，"
+                       f"有效期到 {_clip(payload.get('valid_until'), 10)}。这只是一条记录，不是订单。")
     if kind == "PAUSED_NO_CANCEL_NO_FLATTEN":
         return False, "⏸ 系统已暂停：不再发新订单，止损也不会触发。没有撤单，也没有平仓。"
     if kind == "RESUMED_NEW_SIGNALS_ONLY":

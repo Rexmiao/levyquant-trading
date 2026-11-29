@@ -78,8 +78,16 @@ def snapshot(runtime):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "ideas": _ideas(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
+
+
+def _ideas(runtime):
+    from .ideas import IdeaBook
+    try:
+        return IdeaBook(runtime).list(limit=40)
+    except Exception:
+        return []
 
 
 def _notices_configured():
@@ -137,6 +145,16 @@ def _act(runtime, action, body):
         except external_alerts.ExternalDataError as error:
             return {"status": "REJECTED", "reason": error.code}
         return {"status": "EXTERNAL_SETTINGS_SAVED"}
+    if action in ("idea-add", "idea-dismiss", "idea-take"):
+        # Notes about research. Recording, setting aside or marking one never makes an order.
+        from .ideas import IdeaBook
+        book = IdeaBook(runtime)
+        if action == "idea-add":
+            return book.add(body.get("idea"))
+        identifier = body.get("id")
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
+            return {"status": "REJECTED", "reason": "INVALID_ID"}
+        return book.dismiss(identifier) if action == "idea-dismiss" else book.take(identifier)
     if action == "notify-test":
         # One message to the owner's own phone, on the owner's click. Nothing about orders.
         from . import notify

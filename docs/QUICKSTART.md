@@ -24,6 +24,7 @@ Closing a window stops it. They also pause while the computer sleeps.
 | Top | The mode, whether it is paused, whether the watch loop runs | Pause, resume |
 | Tickets | The orders you recorded and their state | Record, confirm, withdraw (stocks and options) |
 | Positions and result | What the system holds, today's and the total result | — |
+| Research ideas | Notes left by research done elsewhere | Record one, set it aside, mark it taken up, copy it into the ticket form |
 | Other markets | Each group's move since the last US close, and every venue on its own | Thresholds, when alerts apply, on or off, groups, which codes are read |
 | Daily report | What was cancelled before the close, the day's result | — |
 
@@ -64,6 +65,8 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | Take one reading | `& $py -m trading_system ext-quote --source hyperliquid --id xyz:NVDA` |
 | Read one more code | `& $py -m trading_system --runtime-dir $run ext-watch --add xyz:AAPL` |
 | See positions and result | `& $py -m trading_system --runtime-dir $run positions` |
+| Record a research idea | `& $py -m trading_system --runtime-dir $run idea --symbol NVDA --direction LONG --thesis "..." --source manual --valid-until 2026-12-15` |
+| List ideas, or read a file of them | `& $py -m trading_system --runtime-dir $run ideas` · `... idea-import C:\path\to\ideas.json` |
 | Send a test message to the phone | `& $py -m trading_system notify-test` |
 
 ## 6. Before paper trading starts

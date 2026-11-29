@@ -15,6 +15,7 @@
     <a href="#new" data-i18n="nav.new">New ticket</a>
     <a href="#working" data-i18n="nav.working">Working orders</a>
     <a href="#book" data-i18n="nav.book">Positions</a>
+    <a href="#ideas" data-i18n="nav.ideas">Ideas</a>
     <a href="#external" data-i18n="nav.ext">Other markets</a>
     <a href="#report" data-i18n="nav.report">Daily report</a>
   </nav>
@@ -121,6 +122,31 @@
       </section>
     </div>
   </div>
+
+  <section class="panel" id="ideas">
+    <h2 data-i18n="idea.title">Research ideas</h2>
+    <p class="fine" data-i18n="idea.note">Notes from research done elsewhere. An idea is never an order: to act on one, record a ticket, which passes every usual check.</p>
+    <div class="scroll"><table>
+      <thead><tr><th data-i18n="idea.symbol">Symbol</th><th data-i18n="idea.direction">View</th><th data-i18n="idea.thesis">Reason</th>
+        <th data-i18n="idea.source">Source</th><th data-i18n="idea.until">Good until</th><th data-i18n="idea.state">State</th><th></th></tr></thead>
+      <tbody id="idea-rows"></tbody></table></div>
+    <p class="empty" id="idea-empty" hidden data-i18n="idea.none">No ideas recorded.</p>
+    <details>
+      <summary data-i18n="idea.add">Record an idea</summary>
+      <form id="idea-form" class="controls" autocomplete="off">
+        <label><span data-i18n="idea.symbol">Symbol</span><input name="symbol" type="text" maxlength="12" spellcheck="false" placeholder="NVDA"></label>
+        <label><span data-i18n="idea.direction">View</span>
+          <select name="direction"><option value="LONG" data-i18n="idea.LONG">Long</option><option value="EXIT" data-i18n="idea.EXIT">Exit</option>
+            <option value="WATCH" data-i18n="idea.WATCH">Watch</option></select></label>
+        <label><span data-i18n="idea.until">Good until</span><input name="valid_until" type="date"></label>
+        <label><span data-i18n="idea.source">Source</span><input name="source" type="text" maxlength="40" value="manual" spellcheck="false"></label>
+        <label class="grow"><span data-i18n="idea.thesis">Reason</span><input name="thesis" type="text" maxlength="600"></label>
+        <label class="grow"><span data-i18n="idea.reference">Report or file (optional)</span><input name="reference" type="text" maxlength="240"></label>
+        <button type="submit" data-i18n="idea.addbutton">Record the idea</button>
+      </form>
+    </details>
+    <p id="idea-answer" class="fine" aria-live="polite"></p>
+  </section>
 
   <section class="panel" id="external">
     <h2 data-i18n="ext.title">Other markets</h2>

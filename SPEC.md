@@ -12,7 +12,7 @@ This project is a frozen extraction from Alpha Trading Lab of the execution core
 
 | Capability | Status in this project | Acceptance boundary |
 | --- | --- | --- |
-| Standalone project, dependencies, tests and specification | Established | 1371 offline tests of this project pass; see the [validation record](docs/VALIDATION.md). |
+| Standalone project, dependencies, tests and specification | Established | 1405 offline tests of this project pass; see the [validation record](docs/VALIDATION.md). |
 | Command-line wiring of the CLI backend, acceptance command, queued confirmation, manual resolution | Implemented; the gate is accepted separately for each computer and each account | Only after `paper-accept` passes on this computer for the current paper account is the local acceptance record written, and only then is the order entry point usable; freshly downloaded code is closed by default. The only things accepted on the real paper account are limit buy, read-back and cancel (2026-11-28); fills, selling, cross-day behaviour and intraday behaviour are not accepted. |
 | Pre-close cancel task and daily report | Implemented offline, wired into the runner, off by default | The whole chain was tested with a real VeighNa engine plus a fake CLI; it has never run on the real paper account. |
 | Official CLI execution adapter (limit buy and sell, cancel) | Wired into the command line and the gateway | On the real paper account, only the broker's acknowledgement, the read-back and the cancellation of one non-marketable limit buy order have been accepted; selling and fills were tested only with a fake process executor. |
@@ -207,6 +207,17 @@ Current status (2026-11-28): the first checkpoint is done; the execution adapter
 - **Usable on this computer only.** It binds to `127.0.0.1` only; the `Host` of a request must be the local address and port, otherwise it is refused; every interface call must carry a token generated at random at start-up, and the token is written only into the page the panel itself serves; a request with an `Origin` from elsewhere is refused; no cross-origin permission header is sent. The page loads no external resource, and text from the ledger is always inserted as text.
 - The event list shows time and kind only, not event contents; no account number and no amount returned by the broker appears on the page.
 - Not done: option tickets, charts, push alerts, starting or stopping `watch` from the panel.
+
+## Research ideas (added 2026-11-29, verified offline)
+
+`trading_system/ideas.py` is where a research conclusion lands before a person decides what to do with it. Research is done elsewhere: a language-model research tool, the quantitative research project, the account holder's own reading. An idea is a note with a symbol, a view (`LONG`, `EXIT` or `WATCH`), a reason, a source and an end date. The format is in [IDEAS.md](docs/IDEAS.md).
+
+- **An idea is never an order.** The module reads and writes one table of the local journal and nothing else. It has no reference to the order desk, an adapter or a dispatcher, and a test holds it to that. To act on an idea, a person records a ticket in the usual way, and that ticket passes every usual check and limit. "Use for a ticket" on the panel only copies the symbol and the side into the ticket form; it records nothing.
+- **Why so strict.** Some sources are language models, whose answers can be wrong and can differ from one asking to the next. Their output is kept two steps away from an order: the person's own decision, and the system's limits.
+- **Checked on the way in.** Only the seven known fields are accepted, so a quantity, a price or an order type cannot ride along. The symbol and the source have fixed forms; the reason is at most 600 characters, kept as plain text with control characters removed, and is only ever shown. Every idea has an end date at most 90 days ahead and expires the day after it, by the New York date. At most 200 ideas are open at once; a file holds 1 to 50 ideas and at most 200,000 bytes, and each idea in it is checked on its own.
+- **Both ways in.** Commands `idea`, `ideas`, `idea-dismiss`, `idea-take`, `idea-import <file>`; on the panel, the "Research ideas" section with the same four actions. The same idea from the same source on the same day is recorded once.
+- **States.** `NEW`, `TAKEN`, `DISMISSED`, `EXPIRED`. "Taken up" records that the person said so, and nothing else. Recording and closing are written to the audit trail (`IDEA_RECORDED`, `IDEA_STATUS`); a recorded idea produces a silent phone notice that says it is not an order.
+- Not done: reading a research tool's output directly (the tool writes the file), any link from an idea to a ticket or a fill, scoring how ideas turned out, and recording or closing ideas from Telegram.
 
 ## Options (model written, not connected to the broker)
 

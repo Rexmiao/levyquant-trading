@@ -171,3 +171,14 @@ pre.report { white-space: pre-wrap; font: 13px/1.6 var(--mono); background: var(
 #external summary { cursor: pointer; }
 #external td button.ghost { padding: 2px 9px; }
 #external .controls label.check span { white-space: nowrap; }
+
+/* Ideas share the wide-section layout of "Other markets"; an idea that is no longer open is shown quieter. */
+#ideas .controls { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin: 14px 0 6px; }
+#ideas .controls label { display: flex; flex-direction: column; gap: 4px; }
+#ideas .controls label.grow { flex: 1 1 320px; }
+#ideas details { margin: 10px 0 4px; }
+#ideas summary { cursor: pointer; }
+#ideas tr.done { opacity: 0.55; }
+#ideas .rowactions { display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
+#ideas td button { padding: 2px 9px; white-space: nowrap; }
+#ideas th { white-space: nowrap; }

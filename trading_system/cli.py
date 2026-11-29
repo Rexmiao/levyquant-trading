@@ -66,6 +66,21 @@ def parser():
                                             "Reads the bot token from your local settings file; never prints it")
     commands.add_parser("notify-chats", help="After you said hello to your bot in Telegram: list the chat ids that wrote to it, "
                                              "so you can put yours into the settings file. Shows no message text")
+    idea = commands.add_parser("idea", help="Record one research idea: a note with a symbol, a direction, a reason, a source and an end date. "
+                                            "It is shown on the panel; it is never an order")
+    idea.add_argument("--symbol", dest="idea_symbol", required=True)
+    idea.add_argument("--direction", required=True, choices=["LONG", "EXIT", "WATCH"])
+    idea.add_argument("--thesis", required=True, help="The reason, in a sentence or two")
+    idea.add_argument("--source", dest="idea_source", required=True, help="Where it comes from, for example tradingagents, alpha-lab or manual")
+    idea.add_argument("--valid-until", required=True, help="YYYY-MM-DD, at most 90 days ahead")
+    idea.add_argument("--reference", help="The report or file it is based on")
+    idea.add_argument("--confidence", choices=["LOW", "MEDIUM", "HIGH"])
+    commands.add_parser("ideas", help="List recorded ideas")
+    for name, text in (("idea-dismiss", "Set an idea aside"), ("idea-take", "Mark an idea as taken up. This records that and nothing else")):
+        sub = commands.add_parser(name, help=text)
+        sub.add_argument("idea_id")
+    sub = commands.add_parser("idea-import", help="Record the ideas in a JSON file written by a research tool: a list of up to 50 ideas")
+    sub.add_argument("idea_file")
     commands.add_parser("positions", help="What this system holds and what it has made or lost, from its own recorded fills. "
                                           "Reads the journal only: no broker, no prices; fees are not included")
     options = commands.add_parser("option-check", help="Read-only: the real option chain of one underlying and the bid and ask of the "
@@ -464,6 +479,30 @@ def main(argv=None):
                 if args.instrument_type != "EQUITY":
                     fields["instrument_type"] = args.instrument_type
                 value = runtime.desk.submit(fields)
+            elif args.command in ("idea", "ideas", "idea-dismiss", "idea-take", "idea-import"):
+                from trading_system.ideas import IdeaBook
+                book = IdeaBook(runtime)
+                if args.command == "idea":
+                    fields = {"symbol": args.idea_symbol.upper(), "direction": args.direction, "thesis": args.thesis, "source": args.idea_source,
+                              "valid_until": args.valid_until}
+                    for name in ("reference", "confidence"):
+                        if getattr(args, name) is not None:
+                            fields[name] = getattr(args, name)
+                    value = book.add(fields)
+                elif args.command == "ideas":
+                    value = {"status": "OK", "ideas": book.list(), "orders_submitted": False}
+                elif args.command == "idea-import":
+                    try:
+                        source = Path(args.idea_file)
+                        if source.stat().st_size > 200_000:              # fifty short notes are far below this
+                            raise ValueError("too large")
+                        items = json.loads(source.read_text(encoding="utf-8-sig"))
+                    except (OSError, ValueError):
+                        value = {"status": "REJECTED", "reason": "IDEA_FILE_UNREADABLE"}
+                    else:
+                        value = book.add_many(items)
+                else:
+                    value = book.dismiss(args.idea_id) if args.command == "idea-dismiss" else book.take(args.idea_id)
             elif args.command == "positions":
                 value = {"status": "POSITION_BOOK", **runtime.position_book(), "orders_submitted": False}
             elif args.command == "ticket-confirm":

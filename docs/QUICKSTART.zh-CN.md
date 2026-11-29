@@ -24,6 +24,7 @@
 | 顶部 | 运行方式、是否暂停、盯盘是否在运行 | 暂停、恢复 |
 | 票据 | 你记录的订单及其状态 | 记录、确认、撤回（股票和期权） |
 | 持仓与盈亏 | 系统自己的持仓、今日和累计盈亏 | — |
+| 研究想法 | 别处做的研究留下的记录 | 记录一条、搁置、标为已采纳、填进票据表单 |
 | 其他市场 | 各组较上个美股收盘的涨跌，各平台分别的读数 | 提醒阈值、提醒时段、开关、分组、要读哪些代码 |
 | 每日报告 | 收盘前撤了哪些单、当日结果 | — |
 
@@ -64,6 +65,8 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | 读一个数 | `& $py -m trading_system ext-quote --source hyperliquid --id xyz:NVDA` |
 | 多读一个代码 | `& $py -m trading_system --runtime-dir $run ext-watch --add xyz:AAPL` |
 | 看持仓和盈亏 | `& $py -m trading_system --runtime-dir $run positions` |
+| 记一条研究想法 | `& $py -m trading_system --runtime-dir $run idea --symbol NVDA --direction LONG --thesis "……" --source manual --valid-until 2026-12-15` |
+| 列出想法，或读入一个想法文件 | `& $py -m trading_system --runtime-dir $run ideas` · `... idea-import C:\path\to\ideas.json` |
 | 给手机发测试消息 | `& $py -m trading_system notify-test` |
 
 ## 六、开始模拟交易之前
