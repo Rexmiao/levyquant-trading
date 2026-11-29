@@ -1,9 +1,12 @@
-"""A few commands the owner may send to their own Telegram bot. Reminder settings only: never an order.
+"""A few commands the owner may send to their own Telegram bot. Reminder settings and reading only: never an order.
 
 What can be done from the phone, and nothing else:
 - ask for the current readings and settings;
 - change the alert threshold of a group;
 - turn the alerts on or off, and choose when they apply.
+
+- read this system's own book (positions, tickets, ideas, state), through a
+  function the caller passes in; this module cannot open the ledger itself.
 
 What cannot be done from the phone, by design: recording, confirming or
 cancelling an order or a ticket, changing the mode, pausing or resuming
@@ -40,6 +43,15 @@ HELP = ("可以发这些（中英文都行）：\n"
         "时段 周末 / 时段 休市 / when weekend / when closed：只在周末和假期提醒，或美股休市时都提醒\n"
         "帮助 / help\n"
         "这里只能改提醒，不能下单、确认订单或暂停交易。")
+HELP_VIEW = ("还可以查看（只读）：\n"
+             "持仓 / positions：本系统的持仓和盈亏\n"
+             "票据 / tickets：最近的票据和状态\n"
+             "想法 / ideas：待定的研究想法\n"
+             "系统 / system：运行方式、盯盘是否在运行")
+# Words that only read. They are answered by a function the caller passes in; this module cannot open the ledger itself.
+_VIEWS = {"positions": "positions", "position": "positions", "持仓": "positions", "仓位": "positions", "盈亏": "positions", "pnl": "positions",
+          "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
+          "system": "system", "系统": "system"}
 _SET = re.compile(r"(?:/?set|阈值|门槛)\s+([A-Za-z][A-Za-z0-9]{0,19})\s*=?\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%?\Z", re.IGNORECASE)
 _SWITCH = {"on": True, "开": True, "打开": True, "开启": True, "off": False, "关": False, "关闭": False}
 _WHEN = {"weekend": "weekend_windows", "周末": "weekend_windows", "closed": "whenever_closed", "休市": "whenever_closed"}
@@ -64,12 +76,24 @@ def describe(runtime_dir, now):
     return "\n".join(lines)
 
 
-def handle(runtime_dir, text, *, now):
-    """Carry out one command and return the answer. Never raises: a refusal is an answer too."""
+def handle(runtime_dir, text, *, now, view=None):
+    """Carry out one command and return the answer. Never raises: a refusal is an answer too.
+
+    ``view`` reads the system's own book for the read-only words. Without it
+    those words are not understood, as before.
+    """
     words = text.strip() if isinstance(text, str) else ""
     if not words or len(words) > 200:
         return HELP
     lowered = words.casefold().lstrip("/")
+    if view is not None:
+        if lowered in _VIEWS:
+            try:
+                return str(view(_VIEWS[lowered]))
+            except Exception:
+                return "现在读不到账本，稍后再试。"
+        if lowered in ("help", "帮助", "start", "?", "？"):
+            return HELP + "\n" + HELP_VIEW
     try:
         if lowered in ("status", "状态", "读数", "readings", "alerts", "提醒"):
             return describe(runtime_dir, now)
@@ -98,7 +122,7 @@ def _state_path():
     return None if path is None else Path(path).with_name("telegram-commands.json")
 
 
-def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None):
+def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None, view=None):
     """Read the messages waiting for the bot once, carry out the owner's commands, answer each. Returns a small summary.
 
     ``wait_seconds`` asks Telegram to hold the request open until a message
@@ -141,7 +165,7 @@ def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None):
         if offset is None or too_old or handled >= MAX_COMMANDS_PER_POLL:
             skipped += 1                                     # waiting from before the listener ran, or too many at once: not carried out
             continue
-        reply = handle(runtime_dir, message["text"], now=now)
+        reply = handle(runtime_dir, message["text"], now=now, view=view)
         handled += 1
         try:
             notify.send(settings, reply, urgent=False, post=post)
@@ -158,7 +182,7 @@ def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None):
     return {"status": "TELEGRAM_COMMANDS_POLLED", "handled": handled, "ignored": ignored, "skipped": skipped}
 
 
-def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=None):
+def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=None, view=None):
     """Listen for commands for about ``seconds`` seconds, then return. Used by the collector between two snapshots."""
     import time
     monotonic = monotonic or time.monotonic
@@ -168,6 +192,6 @@ def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=N
         if remaining <= 0:
             return handled
         try:
-            handled += poll(runtime_dir, settings=settings, wait_seconds=max(1, min(20, int(remaining))), post=post, clock=clock).get("handled", 0)
+            handled += poll(runtime_dir, settings=settings, wait_seconds=max(1, min(20, int(remaining))), post=post, clock=clock, view=view).get("handled", 0)
         except notify.NotifyError:
             time.sleep(min(5, max(0, remaining)))            # Telegram unreachable: wait a little, the snapshot schedule goes on

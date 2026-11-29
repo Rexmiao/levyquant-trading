@@ -39,6 +39,8 @@ const ZH = {
   "idea.symbol": "代码", "idea.direction": "看法", "idea.thesis": "理由", "idea.source": "来源", "idea.until": "有效期到", "idea.state": "状态",
   "idea.none": "还没有记录任何想法。", "idea.add": "记录一条想法", "idea.addbutton": "记录这条想法", "idea.reference": "依据的报告或文件（可不填）",
   "idea.site": "打开研究站", "idea.sitenote": "在新标签页打开。面板不从那里读取任何东西：在那里看到的内容只是备注，除非你自己记录一张票据。", "idea.lookup": "查研究",
+  "idea.entry": "入场价（可不填）", "idea.stop": "止损价（可不填）", "idea.target": "目标价（可不填）",
+  "idea.l.entry": "入场", "idea.l.stop": "止损", "idea.l.target": "目标", "idea.ticket": "票据：",
   "idea.LONG": "看多", "idea.EXIT": "退出", "idea.WATCH": "关注", "idea.use": "用它开一张票据", "idea.taken": "已采纳", "idea.dismiss": "搁置",
   "idea.s.NEW": "待定", "idea.s.TAKEN": "已采纳", "idea.s.DISMISSED": "已搁置", "idea.s.EXPIRED": "已过期", "idea.saved": "已保存。",
   "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
@@ -87,7 +89,7 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
-  "idea.lookup": "research",
+  "idea.lookup": "research", "idea.l.entry": "entry", "idea.l.stop": "stop", "idea.l.target": "target", "idea.ticket": "ticket:",
   "idea.LONG": "Long", "idea.EXIT": "Exit", "idea.WATCH": "Watch", "idea.use": "Use for a ticket", "idea.taken": "Taken up", "idea.dismiss": "Set aside",
   "idea.s.NEW": "open", "idea.s.TAKEN": "taken up", "idea.s.DISMISSED": "set aside", "idea.s.EXPIRED": "expired", "idea.saved": "Saved.",
   "alerts.testsent": "Sent. Look at your phone.", "alerts.testfailed": "Not sent: ",
@@ -191,6 +193,11 @@ async function send(action, body) {
   const refused = result.status === "REJECTED" || result.status === "FAILED" || result.confirmation || result.cancellation
     || result.status === "CONFIRMATION_REJECTED";
   const detail = result.confirmation || result.cancellation || result.reason || result.status || "";
+  if (action === "ticket" && !refused && ideaForTicket && result.ticket_id && body && body.ticket && body.ticket.symbol === ideaForTicket.symbol) {
+    // You recorded this ticket from an idea: note the ticket on the idea. This writes the note only.
+    try { await api("/api/act/idea-take", { id: ideaForTicket.id, ticket: result.ticket_id }); } catch (error) { /* the ticket stands; the note can be added later */ }
+  }
+  if (action === "ticket") ideaForTicket = null;
   if (action === "ticket" && !refused) {
     const automatic = result.status === "PENDING_SEND" || result.status === "ARMED";
     answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t(automatic ? "ans.recorded.auto" : "ans.recorded")),
@@ -217,10 +224,8 @@ function applyLanguage() {
     node.setAttribute("aria-label", t(key));
   }
   document.title = t("title");
-  const toggle = $("#language");
-  toggle.textContent = language === "zh" ? "EN" : "中文";
-  toggle.setAttribute("aria-label", language === "zh" ? "Switch to English" : "切换到中文");
-  toggle.setAttribute("lang", language === "zh" ? "en" : "zh-CN");
+  $("#language").setAttribute("aria-checked", language === "zh" ? "true" : "false");
+  $("#language").setAttribute("aria-label", language === "zh" ? "语言：中文。切换到英文" : "Language: English. Switch to Chinese");
   render();
 }
 function showFields() {
@@ -366,6 +371,7 @@ function render() {
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
 const RESEARCH_SITE = "https://research.levyquant.ai/";
+let ideaForTicket = null;
 function renderIdeas(ideas) {
   $("#idea-empty").hidden = ideas.length > 0;
   $("#idea-rows").replaceChildren(...ideas.map((idea) => {
@@ -377,9 +383,15 @@ function renderIdeas(ideas) {
     // A link out to the research site's search for this symbol. Reading only: nothing comes back into the panel.
     const research = el("a", { href: RESEARCH_SITE + "?q=" + encodeURIComponent(idea.symbol), target: "_blank", rel: "noopener noreferrer",
                                class: "fine", title: t("idea.lookup") }, t("idea.lookup"));
+    const levels = [["entry", "idea.l.entry"], ["stop", "idea.l.stop"], ["target", "idea.l.target"]].filter(([name]) => idea[name])
+      .map(([name, key]) => t(key) + " " + idea[name]).join(" · ");
+    // What became of the ticket the person recorded for this idea: its state and the fills of its order.
+    const followed = !idea.ticket_id ? "" : t("idea.ticket") + " " + (idea.ticket_status || "?")
+      + (idea.fills && idea.fills.length ? " · " + idea.fills.map((fill) => fill.side + " " + fill.quantity + " @ " + fill.price).join(", ") : "");
     return el("tr", open ? null : { class: "done" }, el("th", { scope: "row", class: "mono nowrap" }, idea.symbol, el("div", null, research)),
       el("td", { class: "nowrap" }, t("idea." + idea.direction) + (idea.confidence ? " · " + idea.confidence : "")),
-      el("td", null, idea.thesis, idea.reference ? el("div", { class: "fine" }, idea.reference) : ""),
+      el("td", null, idea.thesis, levels ? el("div", { class: "mono fine" }, levels) : "", idea.reference ? el("div", { class: "fine" }, idea.reference) : "",
+        followed ? el("div", { class: "fine" }, followed) : ""),
       el("td", { class: "mono nowrap" }, idea.source), el("td", { class: "mono nowrap" }, idea.valid_until),
       el("td", { class: "nowrap" }, t("idea.s." + idea.status)), el("td", null, actions));
   }));
@@ -390,6 +402,11 @@ function useIdea(idea) {
   form.elements.instrument_type.value = "EQUITY";
   form.elements.symbol.value = idea.symbol;
   form.elements.side.value = idea.direction === "EXIT" ? "SELL" : "BUY";
+  if (idea.entry && idea.direction === "LONG") {          // the source's entry price becomes the limit you can still change
+    form.elements.order_type.value = "LIMIT";
+    form.elements.limit_price.value = idea.entry;
+  }
+  ideaForTicket = { id: idea.idea_id, symbol: idea.symbol };   // noted on the idea once you record a ticket for this symbol
   showFields();
   $("#new").scrollIntoView();
   form.elements.quantity.focus();
@@ -409,6 +426,7 @@ function addIdea(event) {
   const data = Object.fromEntries(new FormData(event.target).entries());
   const idea = { symbol: data.symbol.trim().toUpperCase(), direction: data.direction, thesis: data.thesis.trim(), source: data.source.trim().toLowerCase(),
                  valid_until: data.valid_until };
+  for (const name of ["entry", "stop", "target"]) if (data[name].trim()) idea[name] = data[name].trim();
   if (data.reference.trim()) idea.reference = data.reference.trim();
   ideaAction("idea-add", { idea }, () => event.target.reset());
 }
@@ -496,15 +514,21 @@ function _unknown(status) {
 }
 
 function start() {
+  // Every new visit opens in English. Chinese lasts for this tab only: session storage, never permanent storage.
+  try { localStorage.removeItem("levyquant.uiLanguage"); } catch (error) { /* nothing to clear */ }
   try {
-    const saved = localStorage.getItem("levyquant.uiLanguage");
+    const saved = sessionStorage.getItem("levyquant.uiLanguage");
     if (saved === "zh" || saved === "en") language = saved;
+  } catch (error) { /* storage unavailable: English */ }
+  const asked = new URLSearchParams(location.search).get("lang");       // a direct link may ask for a language
+  if (asked === "zh" || asked === "en") language = asked;
+  try {
     const theme = localStorage.getItem("levyquant.uiTheme");
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  } catch (error) { /* storage unavailable */ }
+  } catch (error) { /* storage unavailable: dark */ }
   $("#language").addEventListener("click", () => {
     language = language === "zh" ? "en" : "zh";
-    try { localStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
+    try { sessionStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
     applyLanguage();
     showFields();                                         // the labels that depend on the instrument are set again
   });

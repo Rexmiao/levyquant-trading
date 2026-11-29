@@ -21,6 +21,7 @@ would sit in the list long after its reasons stopped being true.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 import hashlib
 import json
 import re
@@ -35,7 +36,9 @@ MAX_DAYS = 90
 MAX_OPEN = 200
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,2})?\Z")
 _SOURCE = re.compile(r"[a-z][a-z0-9_-]{1,39}\Z")
-_FIELDS = {"symbol", "direction", "thesis", "source", "valid_until", "reference", "confidence"}
+_PRICE = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,4})?\Z")
+_LEVELS = ("entry", "stop", "target")               # optional price levels the source names; shown, and offered to the ticket form
+_FIELDS = {"symbol", "direction", "thesis", "source", "valid_until", "reference", "confidence", *_LEVELS}
 _NY = ZoneInfo("America/New_York")
 
 
@@ -80,7 +83,21 @@ def validate(fields, *, today):
     confidence = fields.get("confidence")
     if confidence not in (None, "") and confidence not in CONFIDENCE:
         raise IdeaError("INVALID_IDEA_CONFIDENCE")
-    return {"symbol": symbol, "direction": direction, "source": source, "valid_until": until.isoformat(),
+    levels = {}
+    for name in _LEVELS:
+        value = fields.get(name)
+        if value in (None, ""):
+            levels[name] = None
+            continue
+        if not isinstance(value, str) or not _PRICE.fullmatch(value) or Decimal(value) <= 0:
+            raise IdeaError("INVALID_IDEA_PRICE")
+        levels[name] = value
+    if direction == "LONG":
+        # A long view loses below its entry and gains above it. Levels the other way round are a mistake, not a view.
+        ordered = [Decimal(levels[name]) for name in ("stop", "entry", "target") if levels[name] is not None]
+        if any(low >= high for low, high in zip(ordered, ordered[1:])):
+            raise IdeaError("IDEA_PRICES_OUT_OF_ORDER")
+    return {**levels, "symbol": symbol, "direction": direction, "source": source, "valid_until": until.isoformat(),
             "thesis": _text(fields.get("thesis"), 600, "INVALID_IDEA_THESIS", required=True),
             "reference": _text(fields.get("reference"), 240, "INVALID_IDEA_REFERENCE", required=False),
             "confidence": confidence or None}
@@ -93,8 +110,10 @@ class IdeaBook:
         self.rt = runtime
         runtime.db.executescript("""
         CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,payload TEXT NOT NULL,
-          status TEXT NOT NULL,status_at TEXT NOT NULL,note TEXT NOT NULL);
+          status TEXT NOT NULL,status_at TEXT NOT NULL,note TEXT NOT NULL,ticket_id TEXT);
         """)
+        if not any(row["name"] == "ticket_id" for row in runtime.db.execute("PRAGMA table_info(ideas)")):
+            runtime.db.execute("ALTER TABLE ideas ADD COLUMN ticket_id TEXT")
 
     def _now(self):
         return _at(self.rt.clock())
@@ -118,7 +137,7 @@ class IdeaBook:
     @staticmethod
     def _public(row):
         return {"idea_id": row["id"], "created_at": row["created_at"], "status": row["status"], "status_at": row["status_at"],
-                "note": row["note"], **json.loads(row["payload"])}
+                "note": row["note"], "ticket_id": row.get("ticket_id"), **{name: None for name in _LEVELS}, **json.loads(row["payload"])}
 
     def _answer(self, status, idea_id):
         # `status` says what this call did; the note's own state is given beside it as `idea_status`.
@@ -140,8 +159,9 @@ class IdeaBook:
         with self.rt._transaction():
             if self.rt.db.execute("SELECT 1 FROM ideas WHERE id=?", (idea_id,)).fetchone():
                 return self._answer("ALREADY_RECORDED", idea_id)
-            self.rt.db.execute("INSERT INTO ideas VALUES(?,?,?,?,?,?)", (idea_id, created, json.dumps(idea, sort_keys=True, ensure_ascii=False),
-                                                                        OPEN, created, "recorded; it is a note, not an order"))
+            self.rt.db.execute("INSERT INTO ideas(id,created_at,payload,status,status_at,note) VALUES(?,?,?,?,?,?)",
+                               (idea_id, created, json.dumps(idea, sort_keys=True, ensure_ascii=False), OPEN, created,
+                                "recorded; it is a note, not an order"))
             self.rt._audit("IDEA_RECORDED", {"idea_id": idea_id, "symbol": idea["symbol"], "direction": idea["direction"], "source": idea["source"],
                                              "valid_until": idea["valid_until"]})
         return self._answer("IDEA_RECORDED", idea_id)
@@ -156,7 +176,7 @@ class IdeaBook:
                 "rejected": [{"index": index, "reason": result["reason"]} for index, result in enumerate(results) if result["status"] == "REJECTED"],
                 "orders_submitted": False}
 
-    def _close(self, idea_id, status, note):
+    def _close(self, idea_id, status, note, ticket_id=None):
         if not isinstance(idea_id, str):
             raise BridgeError("Unknown idea.")
         self._expire()
@@ -166,18 +186,44 @@ class IdeaBook:
                 raise BridgeError("Unknown idea.")
             if row["status"] != OPEN:
                 return {**self._public(dict(row)), "change": "REJECTED: this idea is no longer open"}
-            self.rt.db.execute("UPDATE ideas SET status=?,status_at=?,note=? WHERE id=?", (status, self._stamp(), note, idea_id))
-            self.rt._audit("IDEA_STATUS", {"idea_id": idea_id, "status": status})
+            if ticket_id is not None:
+                # The ticket was recorded by the person, in the usual way. Here it is only looked up, to note which one it was.
+                ticket = self.rt.db.execute("SELECT spec FROM tickets WHERE id=?", (ticket_id,)).fetchone() if isinstance(ticket_id, str) else None
+                if ticket is None:
+                    return {**self._public(dict(row)), "change": "REJECTED: there is no such ticket"}
+                if json.loads(ticket["spec"]).get("symbol") != json.loads(row["payload"])["symbol"]:
+                    return {**self._public(dict(row)), "change": "REJECTED: that ticket is for another symbol"}
+            self.rt.db.execute("UPDATE ideas SET status=?,status_at=?,note=?,ticket_id=? WHERE id=?", (status, self._stamp(), note, ticket_id, idea_id))
+            self.rt._audit("IDEA_STATUS", {"idea_id": idea_id, "status": status, **({"ticket_id": ticket_id} if ticket_id else {})})
         return self._public(dict(self.rt.db.execute("SELECT * FROM ideas WHERE id=?", (idea_id,)).fetchone()))
 
     def dismiss(self, idea_id):
         return self._close(idea_id, DISMISSED, "set aside by the user")
 
-    def take(self, idea_id):
-        """The user says they took this idea up. It records that and nothing else: no ticket is made here."""
-        return self._close(idea_id, TAKEN, "taken up by the user; any order is a ticket of its own")
+    def take(self, idea_id, ticket_id=None):
+        """The user says they took this idea up. It records that and nothing else: no ticket is made here.
+
+        With ``ticket_id`` it also notes which ticket the person recorded for
+        it. The ticket must exist already and be for the same symbol.
+        """
+        if ticket_id is None:
+            return self._close(idea_id, TAKEN, "taken up by the user; any order is a ticket of its own")
+        return self._close(idea_id, TAKEN, "taken up by the user with a ticket of their own", ticket_id)
+
+    def _followed(self, ticket_id):
+        """What became of the ticket noted on an idea: its state and the fills of its order. Journal read only."""
+        ticket = self.rt.db.execute("SELECT status,child_id FROM tickets WHERE id=?", (ticket_id,)).fetchone()
+        if ticket is None:
+            return {"ticket_status": None, "fills": []}
+        own, fills = {ticket_id, ticket["child_id"]} - {None}, []
+        for row in self.rt.db.execute("SELECT payload FROM executions ORDER BY rowid"):
+            execution = json.loads(row["payload"])
+            if execution.get("client_id") in own:
+                fills.append({key: execution.get(key) for key in ("side", "quantity", "price")})
+        return {"ticket_status": ticket["status"], "fills": fills[-10:]}
 
     def list(self, *, limit=50):
         self._expire()
         rows = self.rt.db.execute("SELECT * FROM ideas ORDER BY (status='NEW') DESC, created_at DESC LIMIT ?", (limit,)).fetchall()
-        return [self._public(dict(row)) for row in rows]
+        ideas = [self._public(dict(row)) for row in rows]
+        return [{**idea, **self._followed(idea["ticket_id"])} if idea["ticket_id"] else idea for idea in ideas]

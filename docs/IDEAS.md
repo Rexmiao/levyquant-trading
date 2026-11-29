@@ -20,9 +20,10 @@ This matters most for ideas that come from a language model. Its answer can be w
 | `source` | yes | Where it comes from: lower-case letters, digits, `-` and `_`, 2 to 40 characters, starting with a letter. For example `tradingagents`, `alpha-lab`, `manual` |
 | `valid_until` | yes | `YYYY-MM-DD`, from today to 90 days ahead. The idea expires the day after |
 | `reference` | no | The report or file it is based on, at most 240 characters |
+| `entry`, `stop`, `target` | no | Prices as text, such as `"99.50"`: where the source would buy, where it calls the idea wrong, what it expects. For `LONG` they must rise in that order. Shown with the idea; the entry is offered to the ticket form as a limit you can change |
 | `confidence` | no | `LOW`, `MEDIUM` or `HIGH`, as the source states it. The system does nothing with it but show it |
 
-Any other field makes the idea refused. A quantity, a price or an order type has no place in an idea.
+Any other field makes the idea refused. A quantity or an order type has no place in an idea. The three price levels are the source's view, not an order: nothing is sent at them.
 
 ## A file for `idea-import`
 
@@ -37,6 +38,9 @@ A JSON list of 1 to 50 ideas, in UTF-8, at most 200,000 bytes:
     "source": "tradingagents",
     "valid_until": "2026-12-15",
     "reference": "reports/NVDA_2026-11-28.md",
+    "entry": "182.00",
+    "stop": "171.00",
+    "target": "205.00",
     "confidence": "MEDIUM"
   }
 ]

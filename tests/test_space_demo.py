@@ -257,3 +257,18 @@ def test_the_ticket_demo_shows_its_command_line_beside_the_form():
     terminal = (ROOT / "hf_space" / "terminal.js").read_text(encoding="utf-8")
     body = terminal[terminal.index("function showMirror"):terminal.index("function startTerminal")]
     assert '"ticket-preview"' in body and 'action: "ticket"' not in body         # following the form never records a ticket
+
+
+@pytest.mark.parametrize("folder", ["hf_space", "trading_system/ui_static"])
+def test_every_visit_opens_in_english_and_chinese_lasts_for_the_tab_only(folder):
+    script = (ROOT / folder / "app.js").read_text(encoding="utf-8")
+    page = (ROOT / folder / "index.html").read_text(encoding="utf-8")
+    assert 'let language = "en";' in script and "navigator.language" not in script        # English first, whatever the browser says
+    assert 'localStorage.removeItem("levyquant.uiLanguage")' in script                    # a choice kept by an older version is cleared
+    assert 'sessionStorage.setItem("levyquant.uiLanguage"' in script and 'sessionStorage.getItem("levyquant.uiLanguage")' in script
+    assert 'localStorage.setItem("levyquant.uiLanguage"' not in script and 'localStorage.getItem("levyquant.uiLanguage")' not in script
+    assert "document.cookie" not in script
+    # The switch has two labelled ends and says which one is chosen.
+    assert 'id="language" class="langswitch" role="switch" aria-checked="false"' in page
+    assert '<span data-lang="en">EN</span><span data-lang="zh" lang="zh-CN">中</span>' in page
+    assert '.setAttribute("aria-checked", language === "zh" ? "true" : "false")' in script

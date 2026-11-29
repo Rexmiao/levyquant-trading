@@ -40,7 +40,7 @@ def runtime(tmp_path):
 
 def test_a_checked_idea_keeps_only_the_known_fields():
     idea = validate({**IDEA, "confidence": "HIGH", "reference": "reports/NVDA 2024-03-11.md"}, today=TODAY)
-    assert idea == {**IDEA, "confidence": "HIGH", "reference": "reports/NVDA 2024-03-11.md"}
+    assert idea == {**IDEA, "confidence": "HIGH", "reference": "reports/NVDA 2024-03-11.md", "entry": None, "stop": None, "target": None}
     assert validate(IDEA, today=TODAY)["reference"] is None and validate(IDEA, today=TODAY)["confidence"] is None
     assert validate({**IDEA, "thesis": "  two\x00 lines\n\n here \x1b[31m "}, today=TODAY)["thesis"] == "two lines here [31m"
 
@@ -201,3 +201,67 @@ def test_the_panel_links_to_the_research_site_and_reads_nothing_from_it():
     # A link the person follows, never a request the panel makes: every call the page makes goes to its own server.
     assert "fetch(RESEARCH" not in script and "research.levyquant.ai" not in Path(ui.__file__).read_text(encoding="utf-8")
     assert "research.levyquant.ai" not in Path(ideas.__file__).read_text(encoding="utf-8")
+
+
+# ---- price levels and the ticket a person recorded for an idea ------------------------------------------
+
+def test_an_idea_may_name_an_entry_a_stop_and_a_target_and_a_long_view_needs_them_in_order():
+    idea = validate({**IDEA, "entry": "100", "stop": "95.5", "target": "120.25"}, today=TODAY)
+    assert (idea["entry"], idea["stop"], idea["target"]) == ("100", "95.5", "120.25")
+    assert validate({**IDEA, "stop": "95", "target": "120"}, today=TODAY)["entry"] is None
+    assert validate({**IDEA, "direction": "EXIT", "entry": "100", "stop": "120"}, today=TODAY)["stop"] == "120"   # only a long view is ordered
+    for levels, code in (({"entry": "100", "stop": "100"}, "IDEA_PRICES_OUT_OF_ORDER"), ({"entry": "100", "target": "90"}, "IDEA_PRICES_OUT_OF_ORDER"),
+                         ({"stop": "120", "target": "110"}, "IDEA_PRICES_OUT_OF_ORDER"), ({"entry": "0"}, "INVALID_IDEA_PRICE"),
+                         ({"entry": "-5"}, "INVALID_IDEA_PRICE"), ({"entry": 100}, "INVALID_IDEA_PRICE"), ({"entry": "1e3"}, "INVALID_IDEA_PRICE"),
+                         ({"target": "100.12345"}, "INVALID_IDEA_PRICE"), ({"stop": "abc"}, "INVALID_IDEA_PRICE")):
+        with pytest.raises(IdeaError) as refused:
+            validate({**IDEA, **levels}, today=TODAY)
+        assert refused.value.code == code, levels
+
+
+TICKET = {"symbol": "AMD", "side": "BUY", "quantity": 2, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"}
+
+
+def test_the_ticket_a_person_recorded_can_be_noted_on_the_idea_and_nothing_else_changes(runtime):
+    book = IdeaBook(runtime)
+    idea_id = book.add({**IDEA, "symbol": "AMD", "entry": "99.50"})["idea_id"]
+    other = book.add({**IDEA, "symbol": "MU"})["idea_id"]
+    ticket = runtime.desk.submit(TICKET)
+    assert ticket["status"] == "AWAITING_CONFIRMATION"
+    before = [dict(row) for row in runtime.db.execute("SELECT * FROM tickets")]
+    assert "no such ticket" in book.take(idea_id, "T-unknown")["change"] and "no such ticket" in book.take(idea_id, 5)["change"]
+    assert "another symbol" in book.take(other, ticket["ticket_id"])["change"]
+    assert book.list()[0]["status"] == "NEW"                                       # the refusals left both ideas open
+    taken = book.take(idea_id, ticket["ticket_id"])
+    assert taken["status"] == "TAKEN" and taken["ticket_id"] == ticket["ticket_id"]
+    assert [dict(row) for row in runtime.db.execute("SELECT * FROM tickets")] == before      # the ticket itself was not touched
+    shown = next(idea for idea in book.list() if idea["idea_id"] == idea_id)
+    assert shown["ticket_status"] == "AWAITING_CONFIRMATION" and shown["fills"] == []
+    # A fill of that ticket's order, as the watch loop records it, shows up beside the idea.
+    runtime.db.execute("INSERT INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                       ("e1", "a", json.dumps({"client_id": ticket["ticket_id"], "symbol": "AMD", "side": "BUY", "quantity": 2, "price": "99.40"}), "2024-03-11T15:01:00Z"))
+    runtime.db.execute("INSERT INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                       ("e2", "a", json.dumps({"client_id": "T-someone-else", "symbol": "AMD", "side": "BUY", "quantity": 9, "price": "1"}), "2024-03-11T15:02:00Z"))
+    shown = next(idea for idea in book.list() if idea["idea_id"] == idea_id)
+    assert shown["fills"] == [{"side": "BUY", "quantity": 2, "price": "99.40"}]
+    assert "ticket_status" not in next(idea for idea in book.list() if idea["idea_id"] == other)
+
+
+def test_a_journal_from_before_the_ticket_note_gains_the_column(runtime):
+    runtime.db.executescript("DROP TABLE IF EXISTS ideas; CREATE TABLE ideas(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,payload TEXT NOT NULL,"
+                             "status TEXT NOT NULL,status_at TEXT NOT NULL,note TEXT NOT NULL);")
+    runtime.db.execute("INSERT INTO ideas VALUES(?,?,?,?,?,?)", ("Dold", "2024-03-11T15:00:00Z", json.dumps(IDEA), "NEW", "2024-03-11T15:00:00Z", "n"))
+    shown = IdeaBook(runtime).list()[0]
+    assert shown["idea_id"] == "Dold" and shown["ticket_id"] is None and shown["entry"] is None
+
+
+def test_the_panel_and_the_command_note_the_ticket_and_the_page_fills_the_limit_from_the_entry(runtime):
+    added = ui.act(runtime, "idea-add", {"idea": {**IDEA, "symbol": "AMD", "entry": "99.50", "stop": "95", "target": "110"}})
+    assert added["status"] == "IDEA_RECORDED" and added["target"] == "110"
+    ticket = ui.act(runtime, "ticket", {"ticket": TICKET})
+    assert ui.act(runtime, "idea-take", {"id": added["idea_id"], "ticket": 7}) == {"status": "REJECTED", "reason": "INVALID_ID"}
+    assert ui.act(runtime, "idea-take", {"id": added["idea_id"], "ticket": ticket["ticket_id"]})["ticket_id"] == ticket["ticket_id"]
+    assert ui.snapshot(runtime)["ideas"][0]["ticket_status"] == "AWAITING_CONFIRMATION"
+    script = (ui.STATIC / "app.js").read_text(encoding="utf-8")
+    body = script[script.index("function useIdea"):script.index("async function ideaAction")]
+    assert "form.elements.limit_price.value = idea.entry" in body and "api(" not in body      # filling the form still records nothing

@@ -154,7 +154,12 @@ def _act(runtime, action, body):
         identifier = body.get("id")
         if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
             return {"status": "REJECTED", "reason": "INVALID_ID"}
-        return book.dismiss(identifier) if action == "idea-dismiss" else book.take(identifier)
+        if action == "idea-dismiss":
+            return book.dismiss(identifier)
+        ticket = body.get("ticket")
+        if ticket is not None and (not isinstance(ticket, str) or not 1 <= len(ticket) <= 80):
+            return {"status": "REJECTED", "reason": "INVALID_ID"}
+        return book.take(identifier, ticket)
     if action == "notify-test":
         # One message to the owner's own phone, on the owner's click. Nothing about orders.
         from . import notify

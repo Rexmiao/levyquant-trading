@@ -75,10 +75,15 @@ def parser():
     idea.add_argument("--valid-until", required=True, help="YYYY-MM-DD, at most 90 days ahead")
     idea.add_argument("--reference", help="The report or file it is based on")
     idea.add_argument("--confidence", choices=["LOW", "MEDIUM", "HIGH"])
+    for level, text in (("entry", "The price the source would buy at"), ("stop", "The price at which the source calls the idea wrong"),
+                        ("target", "The price the source expects")):
+        idea.add_argument("--" + level, dest="idea_" + level, help=text + ". Shown with the idea; never an order")
     commands.add_parser("ideas", help="List recorded ideas")
     for name, text in (("idea-dismiss", "Set an idea aside"), ("idea-take", "Mark an idea as taken up. This records that and nothing else")):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("idea_id")
+        if name == "idea-take":
+            sub.add_argument("--ticket", dest="idea_ticket", help="The id of the ticket you recorded for this idea, to note it on the idea")
     sub = commands.add_parser("idea-import", help="Record the ideas in a JSON file written by a research tool: a list of up to 50 ideas")
     sub.add_argument("idea_file")
     commands.add_parser("positions", help="What this system holds and what it has made or lost, from its own recorded fills. "
@@ -285,7 +290,9 @@ def main(argv=None):
                         from trading_system import notify, telegram_commands
                         settings = notify.load_settings()
                         if settings is not None:
-                            listen = lambda seconds: telegram_commands.listen(folder, seconds, settings=settings)
+                            from trading_system import phone_view
+                            listen = lambda seconds: telegram_commands.listen(folder, seconds, settings=settings,
+                                                                             view=lambda what: phone_view.text(folder, what))
                     except Exception:
                         listen = None                        # notices are not set up, or their settings cannot be read: just wait
                     value = external_store.collect(folder, every=args.every, send=external_store._telegram(), listen=listen)
@@ -488,6 +495,9 @@ def main(argv=None):
                     for name in ("reference", "confidence"):
                         if getattr(args, name) is not None:
                             fields[name] = getattr(args, name)
+                    for name in ("entry", "stop", "target"):
+                        if getattr(args, "idea_" + name) is not None:
+                            fields[name] = getattr(args, "idea_" + name)
                     value = book.add(fields)
                 elif args.command == "ideas":
                     value = {"status": "OK", "ideas": book.list(), "orders_submitted": False}
@@ -502,7 +512,7 @@ def main(argv=None):
                     else:
                         value = book.add_many(items)
                 else:
-                    value = book.dismiss(args.idea_id) if args.command == "idea-dismiss" else book.take(args.idea_id)
+                    value = book.dismiss(args.idea_id) if args.command == "idea-dismiss" else book.take(args.idea_id, args.idea_ticket)
             elif args.command == "positions":
                 value = {"status": "POSITION_BOOK", **runtime.position_book(), "orders_submitted": False}
             elif args.command == "ticket-confirm":

@@ -20,7 +20,7 @@
     <a href="#report" data-i18n="nav.report">Daily report</a>
   </nav>
   <div class="tools">
-    <button type="button" id="language" class="ghost" aria-label="切换到中文">中文</button>
+    <button type="button" id="language" class="langswitch" role="switch" aria-checked="false" aria-label="Language: English. Switch to Chinese"><span data-lang="en">EN</span><span data-lang="zh" lang="zh-CN">中</span></button>
     <button type="button" id="theme" class="ghost" aria-label="Switch between dark and light" data-i18n-label="aria.theme">◐</button>
   </div>
 </header>
@@ -141,6 +141,9 @@
             <option value="WATCH" data-i18n="idea.WATCH">Watch</option></select></label>
         <label><span data-i18n="idea.until">Good until</span><input name="valid_until" type="date"></label>
         <label><span data-i18n="idea.source">Source</span><input name="source" type="text" maxlength="40" value="manual" spellcheck="false"></label>
+        <label><span data-i18n="idea.entry">Entry (optional)</span><input name="entry" type="text" inputmode="decimal" maxlength="12"></label>
+        <label><span data-i18n="idea.stop">Stop (optional)</span><input name="stop" type="text" inputmode="decimal" maxlength="12"></label>
+        <label><span data-i18n="idea.target">Target (optional)</span><input name="target" type="text" inputmode="decimal" maxlength="12"></label>
         <label class="grow"><span data-i18n="idea.thesis">Reason</span><input name="thesis" type="text" maxlength="600"></label>
         <label class="grow"><span data-i18n="idea.reference">Report or file (optional)</span><input name="reference" type="text" maxlength="240"></label>
         <button type="submit" data-i18n="idea.addbutton">Record the idea</button>

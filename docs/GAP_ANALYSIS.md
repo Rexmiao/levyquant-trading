@@ -26,7 +26,7 @@ Alpha Trading Lab is another, separate research project by the author. This proj
 - Order placement gate: it is no longer a source-code constant but a local acceptance record. The command `paper-accept` writes this record after all checks pass and after it confirms that the test order has been cancelled; on Windows it is `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`. A freshly cloned repository is closed by default, and every user must run `paper-accept` once against their own paper account.
 - The author's machine: `paper-accept` passed once on 2026-11-28 (15 checks), when the acceptance record mechanism did not exist yet; it has not been re-run since the change to a record file.
 - Policy limits (the `--policy` file), order tickets, and synthetic stops / trailing stops (`trading_system/desk.py`) are implemented and wired into the runtime; so far they have only been verified offline.
-- Current offline tests: 1408 passed.
+- Current offline tests: 1420 passed.
 - Release: the source code, tests and documents are public; the original text of the frozen reference specifications is not published with the repository, and the source record [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json) is published with the repository.
 
 The order of preconditions for real acceptance is: the official zero-live authorization contract and the actual grant → US paper identity → read-only account reconciliation → fresh market data and the DAY/RTH / exit policy → a one-share paper order, the final state of its cancellation, and cumulative fills → restart / disconnect recovery. Code tests cannot remove the preconditions.

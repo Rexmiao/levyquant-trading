@@ -38,9 +38,11 @@ Send your bot one of these and it answers within seconds. The collector window m
 | `set NVDA 1.5` | Nvidia's alert threshold becomes 1.5% |
 | `alerts off` / `alerts on` | Alerts off or on |
 | `when closed` / `when weekend` | Alerts whenever the US market is closed, or on weekends and holidays only |
+| `positions` | What the system holds and its result (from the ledger, no live prices) |
+| `tickets` · `ideas` · `system` | The latest tickets, the open research ideas, whether the watch loop runs |
 | `help` | This list |
 
-From the phone you can only change reminders. You cannot place or confirm an order, or pause trading.
+From the phone you can read, and change reminders. You cannot place or confirm an order, or pause trading.
 
 ## 4. Which notices you get
 
@@ -76,6 +78,8 @@ Three steps, done once, each run by you during a regular US session. The last tw
 1. Read-only checks: `auth status`, `market-check`, `option-check --underlying SPY`.
 2. Stock acceptance: `paper-accept`.
 3. Option acceptance: `paper-accept-option`.
+
+The [first live session](FIRST_SESSION.md) page takes you through these and the first real fill, step by step.
 
 You also write a limits file: shares per order, dollars per order, the most you may lose in a day. Options need an `options` part in it. Without a limits file the system trades one share per order and takes no tickets. How to write it is in the [README](../README.md).
 

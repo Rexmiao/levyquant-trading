@@ -196,3 +196,65 @@ def test_the_module_can_reach_nothing_but_reminder_settings():
     tree = ast.parse(inspect.getsource(telegram_commands))
     imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level == 1}
     assert imported <= {None, "external_markets"}                                          # from . import ..., and one error type
+
+
+# ---- reading the system's own book from the phone ------------------------------------------------------
+
+def test_reading_words_are_answered_by_the_view_and_change_nothing(tmp_path):
+    asked = []
+    view = lambda what: asked.append(what) or f"<{what}>"
+    before = external_alerts.load_rules(tmp_path)
+    for text, kind in (("持仓", "positions"), ("/positions", "positions"), ("盈亏", "positions"), ("票据", "tickets"), ("Tickets", "tickets"),
+                       ("想法", "ideas"), ("ideas", "ideas"), ("系统", "system"), ("system", "system")):
+        assert handle(tmp_path, text, now=NOW, view=view) == f"<{kind}>"
+    assert asked == ["positions", "positions", "positions", "tickets", "tickets", "ideas", "ideas", "system", "system"]
+    assert external_alerts.load_rules(tmp_path) == before
+    assert telegram_commands.HELP_VIEW in handle(tmp_path, "帮助", now=NOW, view=view) and HELP in handle(tmp_path, "帮助", now=NOW, view=view)
+    # Still nothing about orders, with or without the view.
+    for text in ("买入 NVDA 100 股", "确认", "confirm T123", "暂停", "ticket-confirm T1", "持仓 清空", "卖出全部持仓"):
+        assert HELP in handle(tmp_path, text, now=NOW, view=view)
+    assert len(asked) == 9
+
+
+def test_a_view_that_fails_gives_a_plain_answer_and_without_a_view_the_words_are_not_understood(tmp_path):
+    def broken(what):
+        raise RuntimeError("database is locked")
+    assert handle(tmp_path, "持仓", now=NOW, view=broken) == "现在读不到账本，稍后再试。"
+    assert HELP in handle(tmp_path, "持仓", now=NOW)
+
+
+def test_the_phone_views_read_the_journal_and_never_create_one(tmp_path):
+    import runpy
+    from pathlib import Path
+    from trading_system import phone_view, ui
+    from trading_system.ideas import IdeaBook
+    from trading_system.policy import StrategyPolicy
+    from trading_system.runtime import RuntimeConfig, TradingRuntime
+    assert "还没有交易账本" in phone_view.text(tmp_path / "empty", "positions") and not (tmp_path / "empty" / "journal.sqlite3").exists()
+    helpers = runpy.run_path(str(Path(__file__).with_name("test_cli_runtime_integration.py")))["HELPERS"]
+    limits = StrategyPolicy(strategy_id="rth_momentum6", max_quantity_per_order=5, max_notional_per_order="2000", max_working_orders=2,
+                            flatten_before_close=False)
+    first = RuntimeConfig(runtime_dir=tmp_path / "runtime", symbols=("NVDA",), automation_mode="CONFIRM_BEFORE_SEND",
+                          execution_environment="BROKER_PAPER", policy=limits)
+    opener = lambda: TradingRuntime(ui.panel_config(first), market_state=helpers["market_state"], next_capture_at=lambda now: now)
+    with TradingRuntime(first, market_state=helpers["market_state"], next_capture_at=lambda now: now) as runtime:
+        runtime.desk.submit({"symbol": "AMD", "side": "BUY", "quantity": 2, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"})
+        day = runtime.clock().date().isoformat() if hasattr(runtime.clock(), "date") else "2024-03-11"
+        IdeaBook(runtime).add({"symbol": "MU", "direction": "LONG", "thesis": "Memory prices.", "source": "manual", "valid_until": day,
+                               "entry": "100", "stop": "95"})
+        runtime.db.execute("INSERT INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                           ("e1", "a", json.dumps({"symbol": "AMD", "side": "BUY", "quantity": 2, "price": "99.40"}), "2024-03-11T15:01:00Z"))
+        mode_before = runtime.policy()
+    texts = {kind: phone_view.text(None, kind, open_runtime=opener) for kind in phone_view.KINDS}
+    assert "AMD 2 股" in texts["positions"] and "不含实时报价" in texts["positions"]
+    assert "AWAITING_CONFIRMATION" in texts["tickets"] and "BUY, 2, AMD, LIMIT" in texts["tickets"] and "要在电脑上做" in texts["tickets"]
+    assert "MU 看多" in texts["ideas"] and "入场 100，止损 95" in texts["ideas"] and "不是订单" in texts["ideas"]
+    assert "CONFIRM_BEFORE_SEND" in texts["system"] and "没有运行" in texts["system"]
+    assert all(len(value) < 3500 and "account" not in value for value in texts.values())
+    with opener() as runtime:
+        assert runtime.policy() == mode_before and [row["status"] for row in runtime.desk.list()] == ["AWAITING_CONFIRMATION"]
+    with pytest.raises(ValueError):
+        phone_view.text(None, "orders", open_runtime=opener)
+    source = Path(phone_view.__file__).read_text(encoding="utf-8")
+    for word in (".submit(", ".confirm(", ".cancel(", ".pause(", ".resume(", "request_confirmation"):
+        assert word not in source, word

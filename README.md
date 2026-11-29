@@ -157,6 +157,10 @@ While `ext-snapshot --every` is running it also listens to your bot between two 
 | `set NVDA 1.5` or `阈值 NVDA 1.5` | the alert threshold of that group becomes 1.5% |
 | `alerts on` / `alerts off`, or `提醒 开` / `提醒 关` | reminders on or off; readings are recorded either way |
 | `when weekend` / `when closed`, or `时段 周末` / `时段 休市` | when reminders apply |
+| `positions` or `持仓` | what this system holds and its result, from the ledger (no live prices) |
+| `tickets` or `票据` | the latest tickets and their state |
+| `ideas` or `想法` | the open research ideas |
+| `system` or `系统` | the mode, whether the watch loop runs, orders with an unknown outcome |
 | `help` or `帮助` | this list |
 
 A message from anybody else, in a group, or older than two minutes is dropped without an answer. Recording, confirming or cancelling an order, changing the mode, pausing and resuming cannot be done from Telegram, by design: whoever holds your Telegram account could then only change when reminders ring.
@@ -290,7 +294,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1408 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1420 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.
@@ -302,6 +306,7 @@ Never commit or upload: the runtime folder, the ledger, market data, your limits
 ## Documentation
 
 - [Specification](SPEC.md): what is implemented, what is not, and the rules the code follows.
+- [The first live session](docs/FIRST_SESSION.md): a checklist for taking the whole path through the paper account in one trading day.
 - [Roadmap](docs/ROADMAP.md): goals, native and synthetic order types, the step-by-step plan.
 - [Validation record](docs/VALIDATION.md): every test run and every check against the real service.
 - [Authentication notes](docs/AUTH_RESEARCH.md) and [moomoo API notes](docs/MOOMOO_REST_API.md): working notes, not a contract; the official moomoo documentation is the authority.

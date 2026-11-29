@@ -223,10 +223,8 @@ function applyLanguage() {
   }
   if (!("title" in english)) english.title = document.title;
   document.title = t("title");
-  const button = $("#language");
-  button.textContent = language === "zh" ? "EN" : "中文";
-  button.setAttribute("aria-label", language === "zh" ? "Switch to English" : "切换到中文");
-  button.setAttribute("lang", language === "zh" ? "en" : "zh-CN");      // the label is in the other language
+  $("#language").setAttribute("aria-checked", language === "zh" ? "true" : "false");
+  $("#language").setAttribute("aria-label", language === "zh" ? "语言：中文。切换到英文" : "Language: English. Switch to Chinese");      // the label is in the other language
   setEngineStatus($("#engine-status").dataset.state);
   refresh(false);          // new language: redraw, do not replay
 }
@@ -485,16 +483,22 @@ function begin() {
 }
 
 function start() {
+  // Every new visit opens in English. Chinese lasts for this tab only: session storage, never permanent storage.
+  try { localStorage.removeItem("levyquant.uiLanguage"); } catch (error) { /* nothing to clear */ }
   try {
-    const saved = localStorage.getItem("levyquant.uiLanguage");
+    const saved = sessionStorage.getItem("levyquant.uiLanguage");
     if (saved === "zh" || saved === "en") language = saved;
+  } catch (error) { /* storage unavailable: English */ }
+  const asked = new URLSearchParams(location.search).get("lang");       // a direct link may ask for a language
+  if (asked === "zh" || asked === "en") language = asked;
+  try {
     const theme = localStorage.getItem("levyquant.uiTheme");
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  } catch (error) { /* storage unavailable: English, dark */ }
+  } catch (error) { /* storage unavailable: dark */ }
   for (const node of document.querySelectorAll("[data-i18n]")) english[node.dataset.i18n] = node.textContent;
   $("#language").addEventListener("click", () => {
     language = language === "zh" ? "en" : "zh";
-    try { localStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
+    try { sessionStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
     applyLanguage();
   });
   $("#theme").addEventListener("click", () => {
