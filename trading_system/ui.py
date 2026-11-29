@@ -52,6 +52,10 @@ def snapshot(runtime):
     events = [{"at": row["at"], "kind": row["kind"]} for row in
               runtime.db.execute("SELECT at,kind FROM audit ORDER BY id DESC LIMIT 40")]
     limits = runtime.config.policy.to_dict() if runtime.config.policy is not None else None
+    try:
+        book = runtime.position_book()                    # from the journal alone: no price is fetched here
+    except Exception as error:
+        book = {"error": getattr(error, "code", type(error).__name__)}
     return {"mode": policy["mode"], "environment": policy["environment"], "paused": bool(policy["paused"]),
             "watch_loop_running": runtime._watch_alive(), "acceptance_recorded": acceptance_recorded(),
             "unknown_outcomes": status["unresolved_intents"], "working_orders": working,
@@ -59,6 +63,7 @@ def snapshot(runtime):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
+            "book": book, "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 

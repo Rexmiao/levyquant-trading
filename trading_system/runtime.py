@@ -209,7 +209,7 @@ class TradingRuntime:
           created_at TEXT NOT NULL,owner TEXT NOT NULL,status TEXT NOT NULL,payload TEXT NOT NULL,
           receipt TEXT,UNIQUE(proposal_id,id));
         CREATE TABLE IF NOT EXISTS broker_states(account TEXT PRIMARY KEY,updated_at TEXT NOT NULL,payload TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,account TEXT NOT NULL,payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,account TEXT NOT NULL,payload TEXT NOT NULL,recorded_at TEXT);
         CREATE TABLE IF NOT EXISTS confirm_requests(proposal_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS immutable_snapshot_update BEFORE UPDATE ON snapshots BEGIN
           SELECT RAISE(ABORT,'immutable snapshot'); END;
@@ -222,6 +222,9 @@ class TradingRuntime:
         CREATE TRIGGER IF NOT EXISTS immutable_signal_update BEFORE UPDATE ON signals BEGIN
           SELECT RAISE(ABORT,'immutable signal'); END;
         """)
+        # When this system first recorded each fill. A journal from before this column keeps its rows, without a time.
+        if not any(row["name"] == "recorded_at" for row in self.db.execute("PRAGMA table_info(executions)")):
+            self.db.execute("ALTER TABLE executions ADD COLUMN recorded_at TEXT")
         # An order ticket has no proposal. A journal created before tickets existed
         # required one; rebuild that table once, keeping every row.
         if any(row["name"] == "proposal_id" and row["notnull"] for row in self.db.execute("PRAGMA table_info(intents)")):
@@ -717,7 +720,8 @@ class TradingRuntime:
                     self.db.execute("UPDATE intents SET status=?,receipt=? WHERE id=?", (intent["status"], _dump(intent), client_id))
             for execution in state.get("executions", []):
                 key = hashlib.sha256(_dump([state["backend"], state["account_id"], execution["order_id"], execution["cumulative_quantity"]]).encode()).hexdigest()
-                self.db.execute("INSERT OR IGNORE INTO executions VALUES(?,?,?)", (key, account, _dump(execution)))
+                self.db.execute("INSERT OR IGNORE INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                                (key, account, _dump(execution), _stamp(self.clock())))
             self._audit("BROKER_STATE_DURABLE", {"account": account, "order_count": len(state.get("orders", {}))})
         # SQLite has committed. An OMS observer is a projection of that truth,
         # not a second journal, broker operation or reason to roll SQL back.
@@ -899,10 +903,72 @@ class TradingRuntime:
                 self._audit("DAILY_CANCEL_REPORT", {"date": stamp, "digest": digest, "final": final,
                     "cancelled_orders": report["cancelled_orders"], "unconfirmed_cancels": unconfirmed,
                     "unknown_outcomes": len(unknown), "stale_orders": len(stale), "text": text})
+        if final:
+            self._write_daily_result(session_date)
         return {"status": "CLOSE_OF_DAY_DONE" if final else "CLOSE_OF_DAY_PENDING", **base, "date": stamp,
                 "cancel_requests": outcomes, "cancelled_orders": report["cancelled_orders"],
                 "unconfirmed_cancels": unconfirmed, "unknown_outcomes": len(unknown), "stale_orders": len(stale),
                 "report": text}
+
+    def position_book(self, *, marks=None, today=None):
+        """What this system holds and has made or lost, from its own recorded fills. Journal read only."""
+        from zoneinfo import ZoneInfo
+        from .positions import build_book
+        rows = []
+        for row in self.db.execute("SELECT payload,recorded_at FROM executions ORDER BY rowid"):
+            rows.append({**json.loads(row["payload"]), "recorded_at": row["recorded_at"]})
+        today = today or _at(self.clock()).astimezone(ZoneInfo("America/New_York")).date()
+        return build_book(rows, today=today, marks=marks)
+
+    def _marks(self, book):
+        """Current prices for the positions of a book, where one can be had. A missing price stays missing."""
+        marks, now = {}, _at(self.clock())
+        stocks = [item["symbol"] for item in book["positions"] if item["instrument"] == "EQUITY"]
+        if stocks and self.quote_provider is not None:
+            try:
+                for symbol, quote in self.quote_provider(stocks, now).items():
+                    if 0 <= (_at(self.clock()) - _at(quote["timestamp"])).total_seconds() < 60:
+                        marks[symbol] = str(quote["price"])
+            except Exception:
+                pass
+        source = getattr(self, "option_source", None)
+        for item in book["positions"]:
+            if item["instrument"] != "OPTION" or source is None:
+                continue
+            try:
+                from .options import OptionContract
+                quote = source.read_quote(OptionContract.parse_symbol(item["symbol"]))
+                if quote["usable"]:
+                    marks[item["symbol"]] = str((quote["bid"] + quote["ask"]) / 2)      # the middle of a usable two-sided quote
+            except Exception:
+                pass
+        return marks
+
+    def _write_daily_result(self, session_date):
+        """Once a day, after this system's orders have all ended: what was traded, made and is still held."""
+        from .positions import BookError, daily_report
+        stamp = session_date.isoformat()
+        if any(json.loads(row["payload"]).get("date") == stamp for row in
+               self.db.execute("SELECT payload FROM audit WHERE kind='DAILY_RESULT_REPORT' ORDER BY id DESC LIMIT 10")):
+            return
+        try:
+            book = self.position_book(today=session_date)
+            book = self.position_book(today=session_date, marks=self._marks(book))
+            text = daily_report(book)
+        except BookError as error:
+            # The fills on record do not add up. Saying so is the report.
+            text, book = f"{stamp} 无法生成当日盈亏：成交记录不自洽（{error.code}），需要人工核对。", None
+        directory = self.runtime_dir / "reports"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"result-{stamp}.txt").write_text(text + "\n", encoding="utf-8")
+        with self._transaction():
+            self._audit("DAILY_RESULT_REPORT", {"date": stamp, "text": text, "realized_today": book["today"]["realized_usd"] if book else None,
+                                               "realized_total": book["realized_usd"] if book else None,
+                                               "positions": len(book["positions"]) if book else None})
+
+    def _last_daily_result(self):
+        row = self.db.execute("SELECT payload FROM audit WHERE kind='DAILY_RESULT_REPORT' ORDER BY id DESC LIMIT 1").fetchone()
+        return json.loads(row["payload"]) if row else {}
 
     def _last_close_report(self, stamp=None):
         """The newest daily report, or the newest one for ``stamp``. Empty when there is none."""

@@ -27,6 +27,10 @@ const ZH = {
   "limits.max_quantity_per_order": "每单最多股数", "limits.max_notional_per_order": "每张买单最多美元",
   "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
   "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码",
+  "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
+  "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
+  "book.cost": "成本", "book.average": "均价", "book.note": "只包含本系统自己的成交，不含费用，也不含手工建立的持仓。现价与浮动盈亏见每日结果。",
+  "book.expired": "已过到期日，结果未记录，请在 App 中核对：", "book.result": "最近一份每日结果",
   "report.title": "每日报告", "report.none": "还没有每日报告。盯盘循环在收盘前运行时才会写出一份。",
   "report.provisional": "（尚未最终确定）",
   "events.title": "最近的事件",
@@ -53,6 +57,11 @@ const EN = {
   "limits.max_quantity_per_order": "Most shares per order", "limits.max_notional_per_order": "Most USD per buy order",
   "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
   "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages",
+  "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
+  "book.error": "The recorded fills do not add up, so no book can be shown. This needs a person to look: ",
+  "book.realized": "Realised in total", "book.today": "Realised today", "book.fills": "Fills", "book.shares": "shares", "book.contracts": "contracts (option)",
+  "book.cost": "cost", "book.average": "average", "book.note": "Only this system's own fills, without fees, and without positions opened by hand. Current prices and unrealised profit are in the daily result.",
+  "book.expired": "Past expiry, outcome not recorded, check the app: ", "book.result": "Latest daily result",
   "report.none": "No daily report yet. One is written when the watch loop runs before the close.", "report.provisional": "(not final yet)",
   "s.mode": "Mode", "s.env": "Environment", "s.state": "State", "s.watch": "Watch loop", "s.gate": "Order gate", "s.unknown": "Unknown outcomes",
   "v.running": "running", "v.notrunning": "NOT running", "v.paused": "PAUSED", "v.active": "active", "v.open": "accepted", "v.closed": "not accepted",
@@ -262,6 +271,32 @@ function render() {
     limits.replaceChildren(el("table", null, el("tbody", null, ...rows)));
   }
   $("#ticket button[type=submit]").disabled = !state.limits;
+
+  const book = $("#book-body"), held = state.book || {};
+  if (held.error) {
+    book.replaceChildren(el("p", { class: "empty" }, t("book.error") + held.error));
+  } else {
+    const parts = [el("table", null, el("tbody", null,
+      el("tr", null, el("th", { scope: "row" }, t("book.today")), el("td", { class: "mono" }, (held.today || {}).realized_usd + " USD")),
+      el("tr", null, el("th", { scope: "row" }, t("book.realized")), el("td", { class: "mono" }, held.realized_usd + " USD")),
+      el("tr", null, el("th", { scope: "row" }, t("book.fills")), el("td", { class: "mono" }, String(held.fills)))))];
+    if (!(held.positions || []).length) {
+      parts.push(el("p", { class: "empty" }, t("book.none")));
+    } else {
+      parts.push(el("table", null, el("tbody", null, ...held.positions.map((item) => el("tr", null,
+        el("th", { scope: "row", class: "mono" }, item.symbol),
+        el("td", { class: "mono" }, item.quantity + " " + t(item.instrument === "OPTION" ? "book.contracts" : "book.shares")),
+        el("td", { class: "mono" }, t("book.cost") + " " + item.cost_usd + " USD · " + t("book.average") + " " + item.average_cost))))));
+    }
+    for (const item of held.expired_options || []) {
+      parts.push(el("p", { class: "empty" }, t("book.expired") + item.symbol + " × " + item.contracts + " (" + item.paid_usd + " USD)"));
+    }
+    parts.push(el("p", { class: "fine" }, t("book.note")));
+    if (state.daily_result && state.daily_result.text) {
+      parts.push(el("p", { class: "fine" }, t("book.result") + " " + state.daily_result.date), el("pre", { class: "report" }, state.daily_result.text));
+    }
+    book.replaceChildren(...parts);
+  }
 
   const report = $("#report-body");
   if (!state.report || !state.report.text) {

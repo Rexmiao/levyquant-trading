@@ -62,6 +62,8 @@ def parser():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("ticket_id")
     commands.add_parser("tickets", help="List recent tickets and their state")
+    commands.add_parser("positions", help="What this system holds and what it has made or lost, from its own recorded fills. "
+                                          "Reads the journal only: no broker, no prices; fees are not included")
     options = commands.add_parser("option-check", help="Read-only: the real option chain of one underlying and the bid and ask of the "
                                                          "call nearest the money. No ledger entry, no account access, no order")
     options.add_argument("--underlying", required=True, help="A stock or ETF symbol such as SPY; index options are refused")
@@ -377,6 +379,8 @@ def main(argv=None):
                 if args.instrument_type != "EQUITY":
                     fields["instrument_type"] = args.instrument_type
                 value = runtime.desk.submit(fields)
+            elif args.command == "positions":
+                value = {"status": "POSITION_BOOK", **runtime.position_book(), "orders_submitted": False}
             elif args.command == "ticket-confirm":
                 value = runtime.desk.confirm(args.ticket_id)
             elif args.command == "ticket-cancel":
