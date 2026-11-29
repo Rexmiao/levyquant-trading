@@ -25,7 +25,7 @@ import secrets
 
 STATIC = Path(__file__).with_name("ui_static")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/style.css": ("style.css", "text/css; charset=utf-8")}
+         "/style.css": ("style.css", "text/css; charset=utf-8"), "/favicon.svg": ("favicon.svg", "image/svg+xml")}
 MAX_BODY = 16 * 1024
 TICKET_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price", "trail_type",
                  "trail_value", "limit_offset", "instrument_type", "open_close")

@@ -272,3 +272,18 @@ def test_every_visit_opens_in_english_and_chinese_lasts_for_the_tab_only(folder)
     assert 'id="language" class="langswitch" role="switch" aria-checked="false"' in page
     assert '<span data-lang="en">EN</span><span data-lang="zh" lang="zh-CN">中</span>' in page
     assert '.setAttribute("aria-checked", language === "zh" ? "true" : "false")' in script
+
+
+@pytest.mark.parametrize("folder", ["hf_space", "trading_system/ui_static"])
+def test_the_tab_icon_is_the_shared_one_and_each_page_names_it(folder):
+    import hashlib
+    icon = (ROOT / folder / "favicon.svg").read_bytes()
+    # The same bytes as the icon of the main site: copied, never redrawn.
+    assert hashlib.sha256(icon).hexdigest() == "427fa90bb76d09b06b7494d0d3b91236c3467fe798c3dc759426d4db060b1a21"
+    assert '<link rel="icon" href="favicon.svg" type="image/svg+xml">' in (ROOT / folder / "index.html").read_text(encoding="utf-8")
+    assert b"<script" not in icon and b"href" not in icon                 # a drawing only: nothing that runs or loads
+
+
+def test_the_panel_serves_its_icon():
+    from trading_system import ui
+    assert ui.FILES["/favicon.svg"] == ("favicon.svg", "image/svg+xml") and (ui.STATIC / "favicon.svg").is_file()

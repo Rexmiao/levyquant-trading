@@ -12,7 +12,7 @@ This project is a frozen extraction from Alpha Trading Lab of the execution core
 
 | Capability | Status in this project | Acceptance boundary |
 | --- | --- | --- |
-| Standalone project, dependencies, tests and specification | Established | 1420 offline tests of this project pass; see the [validation record](docs/VALIDATION.md). |
+| Standalone project, dependencies, tests and specification | Established | 1423 offline tests of this project pass; see the [validation record](docs/VALIDATION.md). |
 | Command-line wiring of the CLI backend, acceptance command, queued confirmation, manual resolution | Implemented; the gate is accepted separately for each computer and each account | Only after `paper-accept` passes on this computer for the current paper account is the local acceptance record written, and only then is the order entry point usable; freshly downloaded code is closed by default. The only things accepted on the real paper account are limit buy, read-back and cancel (2026-11-28); fills, selling, cross-day behaviour and intraday behaviour are not accepted. |
 | Pre-close cancel task and daily report | Implemented offline, wired into the runner, off by default | The whole chain was tested with a real VeighNa engine plus a fake CLI; it has never run on the real paper account. |
 | Official CLI execution adapter (limit buy and sell, cancel) | Wired into the command line and the gateway | On the real paper account, only the broker's acknowledgement, the read-back and the cancellation of one non-marketable limit buy order have been accepted; selling and fills were tested only with a fake process executor. |
