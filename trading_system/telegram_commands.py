@@ -56,7 +56,8 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
          "票据 / tickets：最近的票据和状态\n"
          "想法 / ideas：待定的研究想法（含入场、止损、目标价）\n"
          "状态 / status：各组现在的涨跌和提醒阈值\n"
-         "价格 / prices：你设的价格提醒\n\n"
+         "价格 / prices：你设的价格提醒\n"
+         "止损 / stops：哪些持仓今天没有止损在盯\n\n"
          "【改提醒设置】\n"
          "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
          "提醒 开 / 提醒 关：打开或关闭提醒（读数照常记录）\n"
@@ -74,7 +75,8 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
 # Words that only read. They are answered by a function the caller passes in; this module cannot open the ledger itself.
 _VIEWS = {"positions": "positions", "position": "positions", "持仓": "positions", "仓位": "positions", "盈亏": "positions", "pnl": "positions",
           "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
-          "system": "system", "系统": "system", "prices": "prices", "price": "prices", "价格": "prices", "价格提醒": "prices"}
+          "system": "system", "系统": "system", "prices": "prices", "price": "prices", "价格": "prices", "价格提醒": "prices",
+          "stops": "stops", "stop": "stops", "止损": "stops"}
 _PRICE = re.compile(r"(?:price|价格)\s+([A-Za-z][A-Za-z0-9.\-]{0,11})\s+(above|below|高于|低于|>=?|<=?)\s*([0-9]{1,6}(?:\.[0-9]{1,4})?)\Z", re.IGNORECASE)
 _CONFIRM = re.compile(r"(?:confirm|确认)(?:\s+([0-9]{4}))?\Z", re.IGNORECASE)
 _SET = re.compile(r"(?:/?set|阈值|门槛)\s+([A-Za-z][A-Za-z0-9]{0,19})\s*=?\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%?\Z", re.IGNORECASE)
@@ -114,7 +116,7 @@ def handle(runtime_dir, text, *, now, view=None, price_alert=None, confirm=None)
     if view is not None:
         if lowered in _VIEWS:
             try:
-                return str(view(_VIEWS[lowered]))
+                return str(view(_VIEWS[lowered])) or "本系统的每一股持仓今天都有止损在盯，或者现在没有持仓。"
             except Exception:
                 return "现在读不到账本，稍后再试。"
         if lowered in ("help", "帮助", "start", "?", "？"):

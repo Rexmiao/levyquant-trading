@@ -217,7 +217,7 @@ def _collector_side_jobs(folder):
         companion.watchdog(folder, now=now, send=push)
         companion.morning_brief(folder, now=now, send=push, sections=[
             lambda: phone_view.text(folder, "system"), lambda: phone_view.text(folder, "positions"),
-            lambda: phone_view.text(folder, "tickets"), lambda: phone_view.text(folder, "ideas"),
+            lambda: phone_view.text(folder, "stops"), lambda: phone_view.text(folder, "tickets"), lambda: phone_view.text(folder, "ideas"),
             lambda: telegram_commands.describe(folder, now)])
     return side_jobs
 

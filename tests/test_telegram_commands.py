@@ -254,11 +254,25 @@ def test_the_phone_views_read_the_journal_and_never_create_one(tmp_path):
     assert "AWAITING_CONFIRMATION" in texts["tickets"] and "BUY, 2, AMD, LIMIT" in texts["tickets"] and "要在电脑上做" in texts["tickets"]
     assert "MU 看多" in texts["ideas"] and "入场 100，止损 95" in texts["ideas"] and "不是订单" in texts["ideas"]
     assert "CONFIRM_BEFORE_SEND" in texts["system"] and "没有运行" in texts["system"]
+    assert "AMD 持有 2 股：今天没有止损在盯" in texts["stops"] and "隔夜的持仓要重新记一张" in texts["stops"]
     assert all(len(value) < 3500 and "account" not in value for value in texts.values())
     with opener() as runtime:
         assert runtime.policy() == mode_before and [row["status"] for row in runtime.desk.list()] == ["AWAITING_CONFIRMATION"]
     with pytest.raises(ValueError):
         phone_view.text(None, "orders", open_runtime=opener)
+    stop = {"symbol": "AMD", "side": "SELL", "order_type": "STOP", "stop_price": "95", "max_notional": "500"}
+    with TradingRuntime(first, market_state=helpers["market_state"], next_capture_at=lambda now: now) as runtime:
+        one = runtime.desk.submit({**stop, "quantity": 1})
+        assert "有一张止损票据还没确认" in phone_view._stops(runtime)
+        assert runtime.desk.confirm(one["ticket_id"])["status"] == "ARMED"
+        assert "AMD 持有 2 股：只有 1 股有止损在盯" in phone_view._stops(runtime)
+        other = runtime.desk.submit({**stop, "quantity": 1, "stop_price": "94"})
+        runtime.desk.confirm(other["ticket_id"])
+        assert phone_view._stops(runtime) == ""                                    # every share is watched: nothing to say
+        runtime.db.execute("UPDATE tickets SET created_at='2020-01-02T15:00:00Z'")   # stops of an earlier day do not count
+        assert "今天没有止损在盯" in phone_view._stops(runtime)
+    answer = handle(tmp_path, "止损", now=datetime.now(timezone.utc), view=lambda kind: "")
+    assert "都有止损在盯" in answer and "止损 / stops" in telegram_commands.GUIDE
     source = Path(phone_view.__file__).read_text(encoding="utf-8")
     for word in (".submit(", ".confirm(", ".cancel(", ".pause(", ".resume(", "request_confirmation"):
         assert word not in source, word

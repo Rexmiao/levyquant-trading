@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .runtime import RuntimeConfig, TradingRuntime, resolve_runtime_dir
 
-KINDS = ("positions", "tickets", "ideas", "system", "prices")
+KINDS = ("positions", "tickets", "ideas", "system", "prices", "stops")
 MAX_ROWS = 8
 _VIEW = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}
 
@@ -142,4 +142,37 @@ def _prices(runtime):
     return "\n".join(lines)
 
 
-_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices}
+def _stops(runtime):
+    """Shares this system holds that no stop of today is watching. Empty when every share is covered.
+
+    A stop here lasts one trading day, so shares held overnight start the next
+    day with none. Only stops that are armed today count as watching.
+    """
+    import json
+    from .veighna_bridge import _at
+    now = _at(runtime.clock())
+    armed, unconfirmed = {}, set()
+    for row in runtime.db.execute("SELECT * FROM tickets WHERE status IN ('ARMED','AWAITING_CONFIRMATION')").fetchall():
+        row, spec = dict(row), json.loads(row["spec"])
+        if (spec.get("side") != "SELL" or spec.get("order_type") not in ("STOP", "TRAILING_STOP")
+                or spec.get("instrument_type", "EQUITY") != "EQUITY" or runtime.desk._invalid(row, now)):
+            continue
+        if row["status"] == "ARMED":
+            armed[spec["symbol"]] = armed.get(spec["symbol"], 0) + int(spec["quantity"])
+        else:
+            unconfirmed.add(spec["symbol"])
+    lines = []
+    for position in runtime.position_book()["positions"]:
+        symbol, held = position["symbol"], position["quantity"]
+        covered = min(held, armed.get(symbol, 0))
+        if position["instrument"] != "EQUITY" or covered >= held:
+            continue
+        words = "今天没有止损在盯" if not covered else f"只有 {covered} 股有止损在盯"
+        lines.append(f"- {symbol} 持有 {held} 股：{words}" + ("（有一张止损票据还没确认）" if symbol in unconfirmed else "")
+                     + ("；它由策略管理，策略按信号卖出，不设止损" if symbol in runtime.symbols else ""))
+    if not lines:
+        return ""
+    return "\n".join(["⚠ 没有止损的持仓：", *lines[:MAX_ROWS], "止损只在当天有效，隔夜的持仓要重新记一张。记录和确认要在电脑上做。"])
+
+
+_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices, "stops": _stops}
