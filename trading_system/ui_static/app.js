@@ -27,6 +27,7 @@ const ZH = {
   "limits.max_quantity_per_order": "每单最多股数", "limits.max_notional_per_order": "每张买单最多美元",
   "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
   "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码",
+  "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
   "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
   "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
   "book.cost": "成本", "book.average": "均价", "book.note": "只包含本系统自己的成交，不含费用，也不含手工建立的持仓。现价与浮动盈亏见每日结果。",
@@ -57,6 +58,7 @@ const EN = {
   "limits.max_quantity_per_order": "Most shares per order", "limits.max_notional_per_order": "Most USD per buy order",
   "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
   "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages",
+  "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
   "book.error": "The recorded fills do not add up, so no book can be shown. This needs a person to look: ",
   "book.realized": "Realised in total", "book.today": "Realised today", "book.fills": "Fills", "book.shares": "shares", "book.contracts": "contracts (option)",
@@ -221,6 +223,7 @@ function render() {
   if (!state.watch_loop_running) alerts.push(el("div", { class: "alert" }, t("a.nowatch")));
   if (state.unknown_outcomes) alerts.push(el("div", { class: "alert" }, t("a.unknown", { n: String(state.unknown_outcomes) })));
   if (state.paused) alerts.push(el("div", { class: "alert info" }, t("a.paused")));
+  if (state.entry_block) alerts.push(el("div", { class: "alert" }, t("a.lossstop", { r: String(state.entry_block.result), l: String(state.entry_block.limit) })));
   if (!state.acceptance_recorded) alerts.push(el("div", { class: "alert info" }, t("a.gate")));
   for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID"].includes(item.status))) {
     alerts.push(el("div", { class: "alert" }, el("strong", null, t("a.ticket")), " ", el("span", { class: "mono" }, ticket.order), el("br"), ticket.warning || ticket.reason));

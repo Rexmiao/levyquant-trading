@@ -7,7 +7,9 @@ import pytest
 
 from trading_system.positions import BookError, build_book, daily_report
 from trading_system.ui import snapshot
-from tests.test_option_desk import BUY, CALL, SELL, confirmed, own_contracts, system, tick
+from trading_system.policy import StrategyPolicy
+from trading_system.positions import day_result
+from tests.test_option_desk import BUY, CALL, SELL, confirmed, limits, own_contracts, state, system, tick
 
 TODAY = date(2024, 3, 11)
 CLOSE_UTC = dict(hour=19, minute=56, second=10)                 # the helper session closes at 20:00 UTC
@@ -178,3 +180,83 @@ def test_a_book_that_cannot_be_built_is_said_so_in_the_report_and_on_the_panel(t
         runtime.close_of_day()
         text = (runtime.runtime_dir / "reports" / "result-2024-03-11.txt").read_text(encoding="utf-8")
         assert "无法生成当日盈亏" in text and "SOLD_MORE_THAN_HELD" in text
+
+
+# ---- the daily loss stop ---------------------------------------------------------------------------------------
+
+STOCK_BUY = {"symbol": "AMD", "side": "BUY", "quantity": 1, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"}
+
+
+def test_the_days_result_is_realised_today_plus_what_is_still_held():
+    book = build_book([option("BUY", 2, "2.50"), option("SELL", 1, "2.00")], today=TODAY, marks={CALL: "2.10"})
+    assert day_result(book) == Decimal("-90.00")                                       # -50 realised, -40 on the contract still held
+    assert day_result(build_book([option("BUY", 2, "2.50")], today=TODAY)) == Decimal("0.00")      # no price: counted as zero, and listed
+
+
+def test_the_limit_is_part_of_the_users_limits_and_does_not_change_older_limit_files():
+    plain = limits()
+    assert "max_daily_loss" not in plain.to_dict() and limits(max_daily_loss="200").to_dict()["max_daily_loss"] == "200"
+    assert limits(max_daily_loss="200").policy_id() != plain.policy_id()
+    for bad in ("0", "-5", 200, "abc", "1e3", ""):
+        with pytest.raises(ValueError):
+            limits(max_daily_loss=bad)
+
+
+def test_reaching_the_limit_stops_new_entries_for_the_day_and_nothing_else(tmp_path):
+    with system(tmp_path, policy=limits(max_daily_loss="20")) as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 1)                             # 250 USD paid
+        clock.value += timedelta(seconds=61)
+        assert runtime.risk_check()["status"] == "WITHIN_DAILY_LOSS_LIMIT" and runtime.entries_blocked() is None
+        assert runtime.risk_check()["status"] == "RISK_CHECK_NOT_DUE"                  # at most once a minute
+        runtime.option_source.bid, runtime.option_source.ask = Decimal("2.20"), Decimal("2.30")       # now worth 225: down 25
+        clock.value += timedelta(seconds=61)
+        assert runtime.risk_check() == {"status": "DAILY_LOSS_STOP_RECORDED", "reason": "LIMIT_REACHED", "result": "-25.00"}
+        block = runtime.entries_blocked()
+        assert (block["date"], block["limit"], block["result"], block["unrealized"]) == ("2024-03-11", "20", "-25.00", "-25.00")
+        assert snapshot(runtime)["entry_block"]["reason"] == "LIMIT_REACHED" and runtime.policy()["paused"] == 0        # stopped, not paused
+        assert runtime.desk.submit(BUY) == {"status": "REJECTED", "reason": "DAILY_LOSS_STOP"}
+        assert runtime.desk.submit(STOCK_BUY) == {"status": "REJECTED", "reason": "DAILY_LOSS_STOP"}
+        runtime.option_source.bid, runtime.option_source.ask = Decimal("2.45"), Decimal("2.50")
+        clock.value += timedelta(seconds=61)
+        assert runtime.risk_check()["status"] == "DAILY_LOSS_STOP_ACTIVE"              # a recovery does not lift it
+        ticket_id = confirmed(runtime, SELL)                                           # closing stays possible
+        assert tick(runtime, clock)["limit_orders_sent"] == 1 and broker.writes()[-1][2] == "sell"
+        assert len([write for write in broker.writes() if write[2] == "buy"]) == 1     # nothing new was bought
+        clock.value += timedelta(days=1)                                               # a new New York day
+        assert runtime.entries_blocked() is None
+
+
+def test_a_ticket_confirmed_before_the_stop_is_not_sent_after_it(tmp_path):
+    with system(tmp_path, policy=limits(max_daily_loss="20")) as (runtime, adapter, broker, session, clock):
+        option_ticket = confirmed(runtime, {**BUY, "symbol": "SPY240405P480000"})
+        stock = runtime.desk.submit(STOCK_BUY)
+        runtime.desk.confirm(stock["ticket_id"])
+        with runtime._transaction():
+            runtime._audit("DAILY_LOSS_STOP", {"date": "2024-03-11", "reason": "LIMIT_REACHED", "limit": "20", "result": "-25.00"})
+        tick(runtime, clock)
+        assert "DAILY_LOSS_STOP" in state(runtime, option_ticket)[1] and "DAILY_LOSS_STOP" in state(runtime, stock["ticket_id"])[1]
+        assert broker.writes() == []
+
+
+def test_the_strategy_opens_nothing_while_the_stop_stands(tmp_path):
+    import runpy
+    from pathlib import Path
+    desk_tests = runpy.run_path(str(Path(__file__).with_name("test_desk.py")))
+    with desk_tests["system"](tmp_path, policy=desk_tests["limits"](max_daily_loss="50")) as (runtime, adapter, broker, session, clock):
+        with runtime._transaction():
+            runtime._audit("DAILY_LOSS_STOP", {"date": runtime._ny_date().isoformat(), "reason": "LIMIT_REACHED", "limit": "50", "result": "-60.00"})
+        _, status = desk_tests["confirm_one"](runtime)
+        assert status == "RISK_BLOCKED" and broker.writes() == []
+
+
+def test_without_a_limit_there_is_no_stop_and_a_book_that_cannot_be_read_stops_entries(tmp_path):
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 1)
+        runtime.option_source.bid, runtime.option_source.ask = Decimal("0.10"), Decimal("0.12")
+        assert runtime.risk_check() == {"status": "NO_DAILY_LOSS_LIMIT"} and runtime.entries_blocked() is None
+    with system(tmp_path / "b", policy=limits(max_daily_loss="20")) as (runtime, adapter, broker, session, clock):
+        own_contracts(runtime, adapter, broker, clock, 1)
+        runtime.db.execute("UPDATE executions SET payload=replace(payload,'\"BUY\"','\"SELL\"')")
+        assert runtime.risk_check() == {"status": "DAILY_LOSS_STOP_RECORDED", "reason": "BOOK_UNREADABLE"}
+        assert runtime.entries_blocked()["code"] == "SOLD_MORE_THAN_HELD"
+        assert runtime.desk.submit(BUY)["reason"] == "DAILY_LOSS_STOP"

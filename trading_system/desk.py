@@ -115,6 +115,8 @@ class OrderDesk:
                 raise OrderError("MARKET_ORDERS_NOT_AVAILABLE_YET")
             if spec.session != "RTH":
                 raise OrderError("EXTENDED_HOURS_NOT_AVAILABLE_YET")
+            if spec.position_effect == "OPEN" and self.rt.entries_blocked():
+                raise OrderError("DAILY_LOSS_STOP")                   # nothing new is opened for the rest of this day
             if spec.instrument_type == "OPTION":
                 self._option_static(spec, _at(self.rt.clock()))
             else:
@@ -437,6 +439,8 @@ class OrderDesk:
                     return stop("NOT_SENT", "the paper backend is not ready")
                 if rt.policy()["paused"]:
                     return stop("NOT_SENT", "new orders are paused")
+                if spec.position_effect == "OPEN" and rt.entries_blocked():
+                    return stop("NOT_SENT", "DAILY_LOSS_STOP: nothing new is opened today", final=True)
                 row = self._row(ticket_id)
                 if row["status"] != ("TRIGGERED" if is_child else "PENDING_SEND"):
                     return 0                             # withdrawn or ended meanwhile
@@ -620,6 +624,8 @@ class OrderDesk:
                 if market.get("status") != "READY" or not market["session_open"] <= now < market["session_close"]:
                     return stop("NOT_SENT", "regular trading hours only")
                 opening = spec.position_effect == "OPEN"
+                if opening and rt.entries_blocked():
+                    return stop("NOT_SENT", "DAILY_LOSS_STOP: nothing new is opened today")
                 if opening and rt.config.manage_order_expiry and rt._in_close_window(now, market):
                     return stop("NOT_SENT", "NEW_ENTRY_REFUSED_NEAR_CLOSE")
                 options, contract = policy.options, spec.contract

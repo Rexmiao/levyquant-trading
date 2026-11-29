@@ -142,6 +142,16 @@ def build_book(executions, *, today, marks=None):
             "scope": "this system's own fills only; positions opened by hand are not in this book"}
 
 
+def day_result(book):
+    """What the system is up or down today: realised today, plus the unrealised result of everything it still holds.
+
+    Positions carried from earlier days count with their whole unrealised
+    result, not only today's change: yesterday's prices are not kept. Positions
+    without a price count as zero, and the book says which ones those are.
+    """
+    return Decimal(book["today"]["realized_usd"]) + Decimal(book["unrealized_usd"])
+
+
 def _expiry(symbol):
     from .options import OptionContract
     try:

@@ -246,12 +246,18 @@ class StrategyPolicy:
     order_quantity: int = 1
     # The user's option limits. None means this strategy does not trade options.
     options: OptionPolicy | None = None
+    # The most this system may be down in one New York day, in USD, before it stops opening
+    # anything new for the rest of that day. None means no such stop.
+    max_daily_loss: str | None = None
 
     def __post_init__(self):
         if isinstance(self.options, dict):
             object.__setattr__(self, "options", OptionPolicy.from_dict(self.options))
         if self.options is not None and not isinstance(self.options, OptionPolicy):
             _fail("INVALID_OPTION_POLICY_FIELDS")
+        if self.max_daily_loss is not None and (not isinstance(self.max_daily_loss, str) or not _DECIMAL.fullmatch(self.max_daily_loss)
+                                                or not 0 < Decimal(self.max_daily_loss) <= MAX_NOTIONAL):
+            _fail("INVALID_DAILY_LOSS_LIMIT")
         if (type(self.order_quantity) is not int or type(self.max_quantity_per_order) is not int
                 or not 1 <= self.order_quantity <= self.max_quantity_per_order):
             _fail("INVALID_POLICY_QUANTITY")
@@ -295,7 +301,9 @@ class StrategyPolicy:
             _fail("INVALID_POLICY_FIELDS")
 
     def to_dict(self):
-        result = {field.name: getattr(self, field.name) for field in fields(self) if field.name != "options"}
+        result = {field.name: getattr(self, field.name) for field in fields(self) if field.name not in ("options", "max_daily_loss")}
+        if self.max_daily_loss is not None:
+            result["max_daily_loss"] = self.max_daily_loss           # left out when absent, like the options part
         if self.options is not None:
             # Left out when absent, so the identity of every policy without options is unchanged.
             result["options"] = self.options.to_dict()

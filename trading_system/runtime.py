@@ -140,6 +140,7 @@ class TradingRuntime:
         self.market_source, self.quote_provider, self.paper_adapter = market_source, quote_provider, paper_adapter
         # Option chains and quotes for option tickets; set by the command line when the limits file has an options part.
         self.option_source = None
+        self._last_risk_at = None
         if order_dispatcher is not None and not callable(order_dispatcher):
             raise RuntimeError("order_dispatcher must be a callable paper gateway entrypoint.")
         self.order_dispatcher = order_dispatcher
@@ -588,6 +589,8 @@ class TradingRuntime:
                     price = float(quote.get("buy_price" if delta > 0 else "sell_price", quote["price"]))
                     if not math.isfinite(price) or price <= 0:
                         raise RuntimeError("Invalid side-specific limit reference.")
+                    if delta > 0 and self.entries_blocked():
+                        raise RuntimeError("Daily loss stop: nothing new is opened today.")
                     # The per-order limit bounds what a buy may spend; a sell only closes.
                     if delta > 0 and delta*price > self.max_order_notional or delta < 0 and sellable < -delta:
                         raise RuntimeError("Order size, per-order limit or sellable-share risk check failed.")
@@ -966,6 +969,56 @@ class TradingRuntime:
                                                "realized_total": book["realized_usd"] if book else None,
                                                "positions": len(book["positions"]) if book else None})
 
+    def _ny_date(self):
+        from zoneinfo import ZoneInfo
+        return _at(self.clock()).astimezone(ZoneInfo("America/New_York")).date()
+
+    def entries_blocked(self):
+        """The daily loss stop of today, if one was recorded. Journal read only.
+
+        While it stands nothing new is opened: no stock buy, no option bought to
+        open. Sells, closes, cancels and stops go on, and nothing is flattened.
+        It ends with the New York day; nothing clears it earlier.
+        """
+        stamp = self._ny_date().isoformat()
+        for row in self.db.execute("SELECT payload FROM audit WHERE kind='DAILY_LOSS_STOP' ORDER BY id DESC LIMIT 5"):
+            item = json.loads(row["payload"])
+            if item.get("date") == stamp:
+                return item
+        return None
+
+    def risk_check(self):
+        """Compare today's result with the user's daily loss limit; record a stop when it is reached. At most once a minute."""
+        policy = self.config.policy
+        limit = getattr(policy, "max_daily_loss", None) if policy is not None else None
+        if limit is None or self.policy()["environment"] != "BROKER_PAPER":
+            return {"status": "NO_DAILY_LOSS_LIMIT"}
+        now = _at(self.clock())
+        if self._last_risk_at is not None and 0 <= (now - self._last_risk_at).total_seconds() < 60:
+            return {"status": "RISK_CHECK_NOT_DUE"}
+        self._last_risk_at = now
+        if self.entries_blocked():
+            return {"status": "DAILY_LOSS_STOP_ACTIVE"}
+        from .positions import BookError, day_result
+        try:
+            book = self.position_book()
+            book = self.position_book(marks=self._marks(book))
+            result = day_result(book)
+        except BookError as error:
+            # A book that cannot be built cannot vouch for anything: stop opening, and say why.
+            with self._transaction():
+                self._audit("DAILY_LOSS_STOP", {"date": self._ny_date().isoformat(), "reason": "BOOK_UNREADABLE", "code": error.code,
+                                               "limit": limit, "result": None})
+            return {"status": "DAILY_LOSS_STOP_RECORDED", "reason": "BOOK_UNREADABLE"}
+        if result > -Decimal(limit):
+            return {"status": "WITHIN_DAILY_LOSS_LIMIT", "result": format(result, "f"),
+                    "positions_without_a_price": len(book["positions_without_a_price"])}
+        with self._transaction():
+            self._audit("DAILY_LOSS_STOP", {"date": book["as_of"], "reason": "LIMIT_REACHED", "limit": limit, "result": format(result.quantize(Decimal("0.01")), "f"),
+                                           "realized_today": book["today"]["realized_usd"], "unrealized": book["unrealized_usd"],
+                                           "positions_without_a_price": book["positions_without_a_price"]})
+        return {"status": "DAILY_LOSS_STOP_RECORDED", "reason": "LIMIT_REACHED", "result": format(result, "f")}
+
     def _last_daily_result(self):
         row = self.db.execute("SELECT payload FROM audit WHERE kind='DAILY_RESULT_REPORT' ORDER BY id DESC LIMIT 1").fetchone()
         return json.loads(row["payload"]) if row else {}
@@ -1259,6 +1312,7 @@ class TradingRuntime:
             self.heartbeat()
             self._close_of_day_in_loop()
             self._process_confirmation_requests()
+            self._watch_step(self.risk_check)
             self._watch_step(self.desk.run)
             outcome = self._watch_step(self.capture_once)
             outcomes.append(outcome)
