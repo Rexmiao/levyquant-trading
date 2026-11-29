@@ -1,148 +1,250 @@
-"""Offline-only: alerts on external readings while the US market is closed. Reminders only."""
+"""Offline-only: composite readings and alerts while the US market is closed. Reminders only."""
 from datetime import datetime, timedelta, timezone
 import json
 
 import pytest
 
 from trading_system import external_alerts, external_store
-from trading_system.external_alerts import DEFAULT_RULES, check, last_close, load_rules
+from trading_system.external_alerts import DEFAULT_RULES, check, closed_period, composite, last_close, load_rules, window
 from trading_system.external_markets import ExternalDataError
 
 SATURDAY = datetime(2026, 11, 28, 23, 50, tzinfo=timezone.utc)
-CLOSE, _ = last_close(SATURDAY)                               # whatever the exchange calendar says the Friday close was
+CLOSE, NEXT_OPEN, _ = closed_period(SATURDAY)                 # whatever the exchange calendar says
+SOURCE = {"xyz:XYZ100": "hyperliquid", "xyz:SP500": "hyperliquid", "xyz:NVDA": "hyperliquid", "io:NVDA": "hyperliquid",
+          "QQQ-USDT-SWAP": "okx", "SPY-USDT-SWAP": "okx", "NVDA-USDT-SWAP": "okx", "PF_QQQXUSD": "kraken", "PF_SPYXUSD": "kraken",
+          "PF_NVDAXUSD": "kraken", "QQQBUSDT": "binance", "SPYBUSDT": "binance", "NVDABUSDT": "binance"}
 
 
 class Markets:
     """Reference candles the test controls; the current prices come in as readings."""
 
     def __init__(self, now=SATURDAY):
-        self.now, self.references, self.requests = now, {"xyz:XYZ100": 100.0, "xyz:SP500": 100.0, "xyz:NVDA": 100.0,
-                                                         "QQQBUSDT": 100.0, "SPYBUSDT": 100.0, "NVDABUSDT": 100.0}, []
+        self.now, self.references, self.requests = now, {name: 100.0 for name in SOURCE}, []
         self.last_candle_ends_before_close = timedelta(0)
 
     def clock(self):
         return self.now
 
     def _candles(self, name, close):
+        self.requests.append(name)
         if name not in self.references:
             raise ExternalDataError("EXTERNAL_MARKET_NOT_FOUND")
-        end = close - self.last_candle_ends_before_close
-        price = self.references[name]
-        return [{"start": end - timedelta(minutes=10), "open": price, "high": price, "low": price, "close": price * 0.5, "volume": 1, "trades": 1},
-                {"start": end - timedelta(minutes=5), "open": price, "high": price, "low": price, "close": price, "volume": 1, "trades": 1},
-                {"start": end, "open": price, "high": price * 3, "low": price, "close": price * 3, "volume": 1, "trades": 1}]      # began at the close: not used
+        end, price = close - self.last_candle_ends_before_close, self.references[name]
+        row = lambda start, value: {"start": start, "open": value, "high": value, "low": value, "close": value, "volume": 1, "trades": 1}
+        return [row(end - timedelta(minutes=10), price * 0.5), row(end - timedelta(minutes=5), price), row(end, price * 3)]     # the last began at the close
 
     def hyperliquid_candles(self, name, interval, start, end):
-        self.requests.append(name)
-        assert interval == "5m" and end == last_close(self.now)[0]
+        assert interval == "5m"
         return self._candles(name, end)
 
     def binance_candles(self, name, interval, *, start, limit):
-        self.requests.append(name)
         return self._candles(name, start + timedelta(minutes=30))
 
+    def okx_candles(self, name, interval, *, before, limit):
+        return self._candles(name, before)[:2]                # this service only gives candles older than the moment asked
 
-def reading(name, price, source=None):
-    return {"source": source or ("hyperliquid" if ":" in name else "binance"), "id": name, "price": price}
+    def kraken_candles(self, name, interval, start, end):
+        return self._candles(name, end), False
 
 
-def test_the_thresholds_are_the_users_and_start_from_stated_placeholders(tmp_path):
+def reading(name, price, *, at=SATURDAY, traded=None):
+    value = {"source": SOURCE.get(name, "polymarket"), "id": name, "price": price, "observed_at": at}
+    if traded is not None:
+        value.update(venue_time=at - timedelta(seconds=traded), venue_time_is="last trade")
+    return value
+
+
+def group(result, name):
+    return next(line for line in result["composites"] if line["id"] == name)
+
+
+# ---- the rules file ----------------------------------------------------------------------------------------------
+
+def test_the_groups_and_thresholds_are_the_users_and_start_from_the_research_projects_values(tmp_path):
     rules = load_rules(tmp_path)
-    assert rules["move_percent"] == {"xyz:XYZ100": 1.0, "xyz:SP500": 1.0} and rules["default_move_percent"] == 3.0 and rules["gap_percent"] == 1.0
+    assert {name: item["move_percent"] for name, item in rules["groups"].items()} == {"NASDAQ100": 1.2, "SP500": 1.0, "NVDA": 2.3}
+    assert rules["when"] == "weekend_windows" and rules["inconsistent_points"] == 0.5 and rules["max_trade_age_seconds"] == 300
     path = tmp_path / "external" / "alerts.json"
     assert json.loads(path.read_text(encoding="utf-8")) == DEFAULT_RULES
-    path.write_text(json.dumps({**DEFAULT_RULES, "move_percent": {"xyz:NVDA": 0.5}, "gap_percent": 2}), encoding="utf-8")
-    assert load_rules(tmp_path)["move_percent"] == {"xyz:NVDA": 0.5} and load_rules(tmp_path)["gap_percent"] == 2.0
-    for bad in ({**DEFAULT_RULES, "gap_percent": 0}, {**DEFAULT_RULES, "gap_percent": "1"}, {**DEFAULT_RULES, "default_move_percent": 500},
-                {**DEFAULT_RULES, "move_percent": {"xyz:NVDA": True}}, {**DEFAULT_RULES, "pairs": [["a", "a"]]}, {**DEFAULT_RULES, "pairs": "x"},
-                {**DEFAULT_RULES, "enabled": "yes"}, {"enabled": True}, {**DEFAULT_RULES, "extra": 1}, []):
+    changed = json.loads(json.dumps(DEFAULT_RULES))
+    changed["groups"]["NVDA"]["move_percent"] = 3
+    changed["when"] = "whenever_closed"
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    assert load_rules(tmp_path)["groups"]["NVDA"]["move_percent"] == 3.0 and load_rules(tmp_path)["when"] == "whenever_closed"
+
+    def broken(edit):
+        value = json.loads(json.dumps(DEFAULT_RULES))
+        edit(value)
+        return value
+    for bad in (broken(lambda v: v.update(when="always")), broken(lambda v: v.update(enabled="yes")), broken(lambda v: v.update(schema=1)),
+                broken(lambda v: v.update(inconsistent_points=0)), broken(lambda v: v.update(max_trade_age_seconds="300")),
+                broken(lambda v: v["groups"]["NVDA"].update(kind="crypto")), broken(lambda v: v["groups"]["NVDA"].update(move_percent=True)),
+                broken(lambda v: v["groups"]["NVDA"].update(members=[])), broken(lambda v: v["groups"]["NVDA"].update(members=["xyz:XYZ100"])),
+                broken(lambda v: v["groups"]["NVDA"].update(extra=1)), broken(lambda v: v.update(extra=1)), [], {"enabled": True}):
         path.write_text(json.dumps(bad), encoding="utf-8")
         with pytest.raises(ExternalDataError):
             load_rules(tmp_path)
-    path.write_text("not json", encoding="utf-8")
-    with pytest.raises(ExternalDataError):
+
+
+def test_a_first_version_file_the_user_never_changed_is_replaced_and_an_edited_one_is_not_touched(tmp_path):
+    path = tmp_path / "external" / "alerts.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(external_alerts._FIRST_VERSION), encoding="utf-8")
+    assert "NASDAQ100" in load_rules(tmp_path)["groups"] and json.loads(path.read_text(encoding="utf-8")) == DEFAULT_RULES
+    edited = {**external_alerts._FIRST_VERSION, "gap_percent": 2.5}
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    with pytest.raises(ExternalDataError) as caught:
         load_rules(tmp_path)
+    assert caught.value.code == "ALERT_RULES_FROM_AN_OLDER_VERSION" and json.loads(path.read_text(encoding="utf-8")) == edited
 
 
-def test_a_move_is_alerted_when_it_first_reaches_the_threshold_and_again_only_at_the_next_multiple(tmp_path):
+# ---- one number from several venues ------------------------------------------------------------------------------
+
+def member(name, move, *, read_ago=0, traded_ago=None):
+    at = SATURDAY - timedelta(seconds=read_ago)
+    return {"id": name, "move": move, "observed_at": at, "venue_time": None if traded_ago is None else at - timedelta(seconds=traded_ago),
+            "venue_time_is": None if traded_ago is None else "last trade"}
+
+
+RULE = dict(max_trade_age_seconds=300, max_read_span_seconds=20, inconsistent_points=0.5)
+
+
+def test_the_composite_is_the_median_of_the_venues_that_are_timely():
+    result = composite([member("a", -1.9), member("b", -1.8), member("c", -1.7), member("d", -1.75)], **RULE)
+    assert result["move"] == pytest.approx(-1.775) and result["used"] == ["a", "b", "c", "d"] and result["excluded"] == []
+    assert result["inconsistent"] is False and result["spread_points"] == pytest.approx(0.2)
+    assert composite([member("a", 0.4)], **RULE)["move"] == 0.4
+    assert composite([], **RULE) == {"move": None, "used": [], "excluded": [], "spread_points": 0, "inconsistent": False}
+
+
+def test_a_venue_whose_last_trade_is_old_or_that_was_read_at_another_moment_is_left_out():
+    result = composite([member("busy", -1.8, traded_ago=3), member("thin", -0.2, traded_ago=8 * 3600), member("early", -5.0, read_ago=45),
+                        member("no-trade-time", -1.7)], **RULE)
+    assert result["used"] == ["busy", "no-trade-time"] and result["move"] == pytest.approx(-1.75) and result["inconsistent"] is False
+    assert result["excluded"] == [{"id": "thin", "why": "STALE_LAST_TRADE", "age_seconds": 28800},
+                                  {"id": "early", "why": "READ_TOO_EARLY", "age_seconds": 45}]
+    edge = composite([member("a", 1.0, traded_ago=300), member("b", 1.0, read_ago=20)], **RULE)          # exactly at the limits: still used
+    assert edge["used"] == ["a", "b"]
+
+
+def test_a_venue_far_from_the_others_is_left_out_and_the_group_is_marked_inconsistent():
+    result = composite([member("a", -1.8), member("b", -1.7), member("c", -1.75), member("wrong", 2.0)], **RULE)
+    assert result["used"] == ["a", "b", "c"] and result["move"] == pytest.approx(-1.75) and result["inconsistent"] is True
+    assert result["excluded"][0]["id"] == "wrong" and result["excluded"][0]["why"] == "FAR_FROM_THE_OTHERS"
+    two = composite([member("a", 1.0), member("b", 2.0)], **RULE)                      # two that disagree: neither is called the outlier
+    assert two["used"] == ["a", "b"] and two["move"] == 1.5 and two["inconsistent"] is True
+    assert composite([member("a", 1.0), member("b", 1.4)], **RULE)["inconsistent"] is False
+
+
+# ---- when alerts apply -------------------------------------------------------------------------------------------
+
+def test_the_windows_follow_the_exchange_calendar():
+    assert NEXT_OPEN == datetime(2026, 11, 30, 14, 30, tzinfo=timezone.utc) and CLOSE.date().isoformat() == "2026-11-27"
+    index, stock = window("index", CLOSE, NEXT_OPEN), window("stock", CLOSE, NEXT_OPEN)
+    assert index == (CLOSE, datetime(2026, 11, 29, 23, 0, tzinfo=timezone.utc))                          # until Sunday 18:00 New York
+    assert stock == (datetime(2026, 11, 28, 1, 0, tzinfo=timezone.utc), datetime(2026, 11, 30, 1, 0, tzinfo=timezone.utc))      # Friday 20:00 to Sunday 20:00
+    tuesday_night = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)
+    close, following, open_now = closed_period(tuesday_night)
+    assert open_now is False and window("index", close, following) is None and window("stock", close, following) is None     # an ordinary weeknight
+    assert closed_period(datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc))[2] is True and last_close(SATURDAY) == (CLOSE, False)
+
+
+def test_a_move_is_alerted_when_the_composite_first_reaches_the_threshold_and_again_only_at_the_next_multiple(tmp_path):
     markets, sent = Markets(), []
-    quiet = check(tmp_path, [reading("xyz:XYZ100", 100.9)], markets=markets, send=sent.append)
-    assert quiet["alerts"] == [] and quiet["moves_percent"] == {"xyz:XYZ100": 0.9} and quiet["since_close"] == CLOSE.isoformat()
-    first = check(tmp_path, [reading("xyz:XYZ100", 101.2)], markets=markets, send=lambda text: sent.append(text) or True)
+    prices = lambda value: [reading("xyz:XYZ100", value), reading("QQQ-USDT-SWAP", value), reading("QQQBUSDT", value)]
+    quiet = check(tmp_path, prices(101.1), markets=markets, send=sent.append)
+    assert quiet["alerts"] == [] and group(quiet, "NASDAQ100")["move_percent"] == 1.1 and group(quiet, "NASDAQ100")["alerts_apply_now"] is True
+    first = check(tmp_path, prices(101.3), markets=markets, send=lambda text: sent.append(text) or True)
     assert [alert["kind"] for alert in first["alerts"]] == ["MOVE"] and first["alerts"][0]["sent"] is True
-    assert "xyz:XYZ100 较上个美股收盘 +1.20%" in sent[0] and "阈值 1%" in sent[0] and "不是美股价格" in sent[0]
-    assert check(tmp_path, [reading("xyz:XYZ100", 101.5)], markets=markets)["alerts"] == []           # still the first step: not repeated
-    assert check(tmp_path, [reading("xyz:XYZ100", 100.2)], markets=markets)["alerts"] == []           # coming back says nothing
-    assert len(check(tmp_path, [reading("xyz:XYZ100", 102.1)], markets=markets)["alerts"]) == 1       # twice the threshold
-    down = check(tmp_path, [reading("xyz:XYZ100", 98.7)], markets=markets)["alerts"]
-    assert len(down) == 1 and "-1.30%" in down[0]["text"] and down[0]["subject"] == "xyz:XYZ100:down"
-    assert markets.requests == ["xyz:XYZ100"]                                         # the reference at the close is read once and kept
+    assert "NASDAQ100 较上个美股收盘 +1.30%（3 家平台的中位数，你设的阈值 1.2%）" in sent[0] and "不是美股价格" in sent[0]
+    assert check(tmp_path, prices(101.9), markets=markets)["alerts"] == []             # still the first step
+    assert check(tmp_path, prices(100.1), markets=markets)["alerts"] == []             # coming back says nothing
+    assert len(check(tmp_path, prices(102.5), markets=markets)["alerts"]) == 1         # twice the threshold
+    down = check(tmp_path, prices(98.5), markets=markets)["alerts"]
+    assert len(down) == 1 and "-1.50%" in down[0]["text"] and down[0]["subject"] == "NASDAQ100:down"
+    assert sorted(markets.requests) == ["QQQ-USDT-SWAP", "QQQBUSDT", "xyz:XYZ100"]     # each reference at the close is read once and kept
     lines = [json.loads(line) for line in (tmp_path / "external" / "alerts" / "2026-11-28.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(lines) == 3 and [line["sent"] for line in lines] == [True, False, False]
 
 
-def test_stocks_use_the_default_threshold_and_tokens_and_crypto_are_not_alerted_on_their_own(tmp_path):
-    markets = Markets()
-    result = check(tmp_path, [reading("xyz:NVDA", 102.9), reading("NVDABUSDT", 110.0), reading("BTCUSDT", 99999.0),
-                              reading("some-market", 0.5, "polymarket"), reading("xyz:SP500", None)], markets=markets)
-    assert [alert["kind"] for alert in result["alerts"]] == ["GAP"]                    # 2.9% is under 3%; the two sources differ by 7.1 points
-    assert "BTCUSDT" not in result["moves_percent"] and set(result["moves_percent"]) == {"xyz:NVDA", "NVDABUSDT"}
-    assert [alert["kind"] for alert in check(tmp_path, [reading("xyz:NVDA", 103.1)], markets=markets)["alerts"]] == ["MOVE"]
+def test_a_thin_venue_with_an_old_trade_does_not_move_the_composite_and_is_named(tmp_path):
+    readings = [reading("xyz:NVDA", 97.6), reading("io:NVDA", 97.5), reading("NVDA-USDT-SWAP", 97.7), reading("NVDABUSDT", 97.6, traded=40),
+                reading("PF_NVDAXUSD", 99.9, traded=3600)]                             # the thin venue still shows an hour-old price
+    result = check(tmp_path, readings, markets=Markets())
+    line = group(result, "NVDA")
+    assert line["venues_used"] == ["xyz:NVDA", "io:NVDA", "NVDA-USDT-SWAP", "NVDABUSDT"] and line["move_percent"] == -2.4
+    assert line["venues_excluded"] == [{"id": "PF_NVDAXUSD", "why": "STALE_LAST_TRADE", "age_seconds": 3600}] and line["inconsistent"] is False
+    assert len(result["alerts"]) == 1 and "未用 PF_NVDAXUSD（最后成交太久以前）" in result["alerts"][0]["text"] and "4 家平台" in result["alerts"][0]["text"]
 
 
-def test_two_sources_that_disagree_are_alerted_as_a_gap(tmp_path):
-    markets = Markets()
-    result = check(tmp_path, [reading("xyz:XYZ100", 100.5), reading("QQQBUSDT", 99.3)], markets=markets)
-    assert len(result["alerts"]) == 1 and result["alerts"][0]["kind"] == "GAP" and "相差 1.20 个百分点" in result["alerts"][0]["text"]
-    assert check(tmp_path, [reading("xyz:XYZ100", 100.5), reading("QQQBUSDT", 99.4)], markets=markets)["alerts"] == []
-    assert check(tmp_path, [reading("xyz:XYZ100", 100.5)], markets=markets)["alerts"] == []            # one side alone is no gap
+def test_venues_that_disagree_raise_an_inconsistency_alert_once(tmp_path):
+    readings = [reading("xyz:SP500", 100.1), reading("SPY-USDT-SWAP", 100.2), reading("SPYBUSDT", 100.15), reading("PF_SPYXUSD", 103.0, traded=5)]
+    result = check(tmp_path, readings, markets=Markets())
+    assert [alert["kind"] for alert in result["alerts"]] == ["INCONSISTENT"] and "不表示方向" in result["alerts"][0]["text"]
+    assert group(result, "SP500")["inconsistent"] is True and group(result, "SP500")["move_percent"] == 0.15
+    assert check(tmp_path, readings, markets=Markets())["alerts"] == []                 # said once per close
 
 
-def test_nothing_is_alerted_while_the_market_is_open_or_when_alerts_are_off(tmp_path):
-    monday_noon = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)                  # 12:00 in New York, a session
-    assert last_close(monday_noon)[1] is True
-    assert check(tmp_path, [reading("xyz:XYZ100", 150.0)], markets=Markets(monday_noon)) == {"status": "US_MARKET_OPEN", "alerts": []}
-    after = datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc)                       # after that day's close
-    closed, open_now = last_close(after)
-    assert open_now is False and closed.date().isoformat() == "2026-11-30" and closed > CLOSE
-    path = tmp_path / "external" / "alerts.json"
-    path.write_text(json.dumps({**DEFAULT_RULES, "enabled": False}), encoding="utf-8")
-    assert check(tmp_path, [reading("xyz:XYZ100", 150.0)], markets=Markets()) == {"status": "ALERTS_OFF", "alerts": []}
+def test_on_a_weeknight_and_outside_the_windows_the_composite_is_recorded_but_nothing_is_alerted(tmp_path):
+    night = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)                           # Tuesday night
+    result = check(tmp_path, [reading("xyz:NVDA", 110.0, at=night), reading("NVDA-USDT-SWAP", 110.0, at=night)], markets=Markets(night))
+    assert result["alerts"] == [] and group(result, "NVDA")["move_percent"] == 10.0 and group(result, "NVDA")["alerts_apply_now"] is False
+    sunday_evening = datetime(2026, 11, 29, 23, 30, tzinfo=timezone.utc)               # Sunday 18:30 New York: futures are open again
+    readings = [reading(name, 105.0, at=sunday_evening) for name in ("xyz:XYZ100", "QQQ-USDT-SWAP", "xyz:NVDA", "NVDA-USDT-SWAP")]
+    result = check(tmp_path / "b", readings, markets=Markets(sunday_evening))
+    assert [alert["subject"] for alert in result["alerts"]] == ["NVDA:up"]              # the index window has ended, the stock window has not
+    rules = json.loads(json.dumps(DEFAULT_RULES))
+    rules["when"] = "whenever_closed"
+    (tmp_path / "c" / "external").mkdir(parents=True)
+    (tmp_path / "c" / "external" / "alerts.json").write_text(json.dumps(rules), encoding="utf-8")
+    result = check(tmp_path / "c", [reading("xyz:NVDA", 110.0, at=night), reading("NVDA-USDT-SWAP", 110.0, at=night)], markets=Markets(night))
+    assert [alert["kind"] for alert in result["alerts"]] == ["MOVE"]
+
+
+def test_nothing_is_done_while_a_session_is_open_or_when_alerts_are_off(tmp_path):
+    monday_noon = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)
+    assert check(tmp_path, [reading("xyz:XYZ100", 150.0)], markets=Markets(monday_noon)) == {"status": "US_MARKET_OPEN", "alerts": [], "composites": []}
+    rules = {**json.loads(json.dumps(DEFAULT_RULES)), "enabled": False}
+    (tmp_path / "external" / "alerts.json").write_text(json.dumps(rules), encoding="utf-8")
+    assert check(tmp_path, [reading("xyz:XYZ100", 150.0)], markets=Markets()) == {"status": "ALERTS_OFF", "alerts": [], "composites": []}
 
 
 def test_an_instrument_without_a_price_at_the_close_is_left_out_not_estimated(tmp_path):
     markets = Markets()
-    markets.last_candle_ends_before_close = timedelta(minutes=40)                     # its last candle ended long before the close
-    result = check(tmp_path, [reading("xyz:XYZ100", 130.0), reading("xyz:UNKNOWN", 5.0)], markets=markets)
-    assert result["alerts"] == [] and result["moves_percent"] == {}
-    assert result["skipped"] == [{"id": "xyz:XYZ100", "code": "NO_REFERENCE_AT_THE_CLOSE"}, {"id": "xyz:UNKNOWN", "code": "EXTERNAL_MARKET_NOT_FOUND"}]
+    markets.last_candle_ends_before_close = timedelta(minutes=40)
+    del markets.references["QQQBUSDT"]
+    result = check(tmp_path, [reading("xyz:XYZ100", 130.0), reading("QQQBUSDT", 130.0), reading("BTCUSDT", 5.0), reading("some-market", 0.5)],
+                   markets=markets)
+    assert result["alerts"] == [] and result["composites"] == []
+    assert result["skipped"] == [{"id": "xyz:XYZ100", "code": "NO_REFERENCE_AT_THE_CLOSE"}, {"id": "QQQBUSDT", "code": "EXTERNAL_MARKET_NOT_FOUND"}]
 
 
-def test_a_new_close_starts_afresh(tmp_path):
-    markets = Markets()
-    assert len(check(tmp_path, [reading("xyz:XYZ100", 101.2)], markets=markets)["alerts"]) == 1
-    later = Markets(datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc))                # after Monday's close
-    later.references["xyz:XYZ100"] = 110.0
-    result = check(tmp_path, [reading("xyz:XYZ100", 111.5)], markets=later)
-    assert len(result["alerts"]) == 1 and "+1.36%" in result["alerts"][0]["text"] and later.requests == ["xyz:XYZ100"]
-
-
-def test_an_alert_is_recorded_even_when_the_phone_cannot_be_reached(tmp_path):
+def test_a_new_close_starts_afresh_and_an_alert_is_recorded_when_the_phone_cannot_be_reached(tmp_path):
     def broken(text):
         raise RuntimeError("no network")
-    result = check(tmp_path, [reading("xyz:XYZ100", 101.2)], markets=Markets(), send=broken)
-    assert result["alerts"][0]["sent"] is False
-    assert (tmp_path / "external" / "alerts" / "2026-11-28.jsonl").read_text(encoding="utf-8").count("\n") == 1
+    first = check(tmp_path, [reading("xyz:XYZ100", 101.3), reading("QQQ-USDT-SWAP", 101.3)], markets=Markets(), send=broken)
+    assert len(first["alerts"]) == 1 and first["alerts"][0]["sent"] is False
+    next_weekend = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
+    later = Markets(next_weekend)
+    later.references["xyz:XYZ100"] = later.references["QQQ-USDT-SWAP"] = 110.0
+    result = check(tmp_path, [reading("xyz:XYZ100", 111.5, at=next_weekend), reading("QQQ-USDT-SWAP", 111.5, at=next_weekend)], markets=later)
+    assert len(result["alerts"]) == 1 and "+1.36%" in result["alerts"][0]["text"] and sorted(later.requests) == ["QQQ-USDT-SWAP", "xyz:XYZ100"]
 
 
-def test_the_alert_check_can_never_cost_a_snapshot(tmp_path):
-    from tests.test_external_markets import reader
+def test_the_alert_check_can_never_cost_a_snapshot_and_composites_are_saved_and_shown(tmp_path):
+    from tests.test_external_markets import NOW, reader
     markets, service = reader()
     result = external_store.snapshot(tmp_path, markets=markets)
-    assert result["status"] == "EXTERNAL_SNAPSHOT_SAVED" and result["read"] == 7 and result["alerts"]["status"] in ("ALERTS_CHECKED", "ALERT_CHECK_FAILED")
+    assert result["status"] == "EXTERNAL_SNAPSHOT_SAVED" and result["alerts"]["status"] in ("ALERTS_CHECKED", "ALERT_CHECK_FAILED")
     (tmp_path / "external" / "alerts.json").write_text("{broken", encoding="utf-8")
     markets, service = reader()
     result = external_store.snapshot(tmp_path, markets=markets)
-    assert result["status"] == "EXTERNAL_SNAPSHOT_SAVED" and result["read"] == 7
+    assert result["status"] == "EXTERNAL_SNAPSHOT_SAVED" and result["read"] > 0
     assert result["alerts"] == {"status": "ALERT_CHECK_FAILED", "code": "INVALID_ALERT_RULES", "alerts": []}
     assert external_store._telegram() is None                                         # notices are not set up in tests
+    path = tmp_path / "external" / "snapshots" / "2026-11-28.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + json.dumps({"source": "composite", "id": "NVDA", "observed_at": "2026-11-28T23:50:00Z",
+        "move_percent": -1.84, "venues_used": ["a", "b", "c"], "venues_excluded": [{"id": "d", "why": "STALE_LAST_TRADE"}], "spread_points": 0.14,
+        "inconsistent": False, "alerts_apply_now": True, "since_close": "2026-11-27T18:00:00+00:00"}) + "\n", encoding="utf-8")
+    shown = {row["id"]: row for row in external_store.latest_readings(tmp_path, now=NOW)}["NVDA"]
+    assert (shown["move_percent"], shown["venues_used"], shown["venues_excluded"], shown["inconsistent"]) == (-1.84, 3, 1, False)

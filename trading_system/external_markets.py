@@ -1,9 +1,10 @@
 """Read-only market readings from four public services. No account, no key, no order.
 
 What is read, and why:
-- Hyperliquid: perpetual contracts on US indices and stocks that trade all week,
-  including the weekend when the stock market and its futures are closed. Price,
-  funding rate, open interest and volume.
+- Hyperliquid, OKX and Kraken Futures: perpetual contracts on US indices and
+  stocks that trade all week, including the weekend when the stock market and
+  its futures are closed. Price, volume, and where given the funding rate, open
+  interest and the time of the last trade.
 - Binance (market-data-only host): spot tokens that track US stocks and ETFs.
   Price and candles only. Used as a second opinion on the Hyperliquid price.
 - Polymarket and Kalshi: prices of event contracts, read as probabilities.
@@ -13,7 +14,7 @@ themselves: a perpetual contract or a token can trade away from the share it
 names, most of all at the weekend. Nothing here produces an order.
 
 Safety properties:
-- Exactly the request shapes listed in ``_permitted`` can be sent, to four fixed
+- Exactly the request shapes listed in ``_permitted`` can be sent, to six fixed
   hosts, over HTTPS. Every variable part is pattern-checked. There is no way to
   pass a URL in.
 - No credentials exist in this module. No cookie, no token, no account id is
@@ -33,10 +34,18 @@ import re
 import urllib.error
 import urllib.request
 
-BINANCE, HYPERLIQUID, POLYMARKET, KALSHI = "binance", "hyperliquid", "polymarket", "kalshi"
-SOURCES = (HYPERLIQUID, BINANCE, POLYMARKET, KALSHI)
+BINANCE, HYPERLIQUID, POLYMARKET, KALSHI, OKX, KRAKEN = "binance", "hyperliquid", "polymarket", "kalshi", "okx", "kraken"
+SOURCES = (HYPERLIQUID, OKX, KRAKEN, BINANCE, POLYMARKET, KALSHI)
 _HOSTS = {BINANCE: "https://data-api.binance.vision", HYPERLIQUID: "https://api.hyperliquid.xyz",
-          POLYMARKET: "https://gamma-api.polymarket.com", KALSHI: "https://api.elections.kalshi.com"}
+          POLYMARKET: "https://gamma-api.polymarket.com", KALSHI: "https://api.elections.kalshi.com",
+          OKX: "https://www.okx.com", KRAKEN: "https://futures.kraken.com"}
+# Stock and index perpetuals seen on the two venues on 2026-11-29, each checked by its price and its instrument record, not by
+# its name: OKX's SPX-USDT-SWAP is a crypto token at 0.27 USD, not the S&P 500, and is deliberately absent. One OKX contract is one share.
+OKX_SWAPS = tuple(name + "-USDT-SWAP" for name in ("NVDA", "TSLA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "COIN", "MSTR", "MU", "SNDK",
+                                                   "QQQ", "SPY", "US500"))
+KRAKEN_PERPS = tuple("PF_" + name + "USD" for name in ("NVDAX", "TSLAX", "AAPLX", "AMZNX", "GOOGLX", "METAX", "COINX", "MSTRX", "SPYX", "QQQX",
+                                                       "MU", "SNDK"))
+_OKX_BAR = {"5m": "5m", "15m": "15m", "1h": "1H", "4h": "4H", "1d": "1Dutc"}
 # The stock and ETF tokens seen on the market-data host on 2026-11-28. A symbol outside this list is not requested.
 BINANCE_STOCK_TOKENS = tuple(name + "BUSDT" for name in ("NVDA", "TSLA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "COIN", "MSTR",
                                                          "SPY", "QQQ", "TQQQ", "SQQQ"))
@@ -77,6 +86,18 @@ def _permitted(method, url, body):
             if path == "ticker/24hr":
                 return re.fullmatch(rf"symbol={symbol}", query) is not None
             return False
+        if url.startswith(_HOSTS[OKX] + "/api/v5/market/"):
+            path, _, query = url[len(_HOSTS[OKX]) + len("/api/v5/market/"):].partition("?")
+            inst = r"(?:" + "|".join(OKX_SWAPS) + ")"
+            if path == "ticker":
+                return re.fullmatch(rf"instId={inst}", query) is not None
+            if path == "history-candles":
+                return re.fullmatch(rf"instId={inst}&bar=(?:{'|'.join(_OKX_BAR.values())})&limit=[0-9]{{1,3}}(?:&after=[0-9]{{1,14}})?", query) is not None
+            return False
+        if url.startswith(_HOSTS[KRAKEN] + "/"):
+            rest, perp = url[len(_HOSTS[KRAKEN]) + 1:], r"(?:" + "|".join(KRAKEN_PERPS) + ")"
+            return (re.fullmatch(rf"derivatives/api/v3/tickers/{perp}", rest) is not None
+                    or re.fullmatch(rf"api/charts/v1/trade/{perp}/(?:{'|'.join(INTERVALS)})\?from=[0-9]{{1,11}}&to=[0-9]{{1,11}}", rest) is not None)
         if url.startswith(_HOSTS[POLYMARKET] + "/markets?"):
             query = url[len(_HOSTS[POLYMARKET]) + len("/markets?"):]
             return (re.fullmatch(r"slug=[a-z0-9][a-z0-9-]{2,180}", query) is not None
@@ -263,7 +284,9 @@ class ExternalMarkets:
                 "bid": _optional(row.get("bidPrice"), minimum=0), "ask": _optional(row.get("askPrice"), minimum=0),
                 "volume_24h_usd": _optional(row.get("quoteVolume"), minimum=0),
                 "trades_24h": row.get("count") if type(row.get("count")) is int else None,
-                "last_trade_at": _moment(row.get("closeTime")) if type(row.get("closeTime")) is int else None}
+                "last_trade_at": _moment(row.get("closeTime")) if type(row.get("closeTime")) is int else None,
+                "venue_time": _moment(row.get("closeTime")) if type(row.get("closeTime")) is int else None,
+                "venue_time_is": "last trade"}
 
     def binance_candles(self, symbol, interval, *, start=None, limit=1000):
         """Up to ``limit`` candles from ``start`` (an aware datetime; default the most recent), oldest first."""
@@ -281,6 +304,95 @@ class ExternalMarkets:
                 _fail("EXTERNAL_RESPONSE_INVALID")
             result.append(_candle(_moment(row[0]), row[1], row[2], row[3], row[4], row[5], row[8]))
         return _ordered(result)
+
+    # ---- OKX ------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _okx_instrument(name):
+        if name not in OKX_SWAPS:
+            _fail("INVALID_EXTERNAL_ID")
+        return name
+
+    def okx_ticker(self, name):
+        value = self._read("GET", f"{_HOSTS[OKX]}/api/v5/market/ticker?instId={self._okx_instrument(name)}")
+        observed = self._observed()
+        rows = value.get("data") if isinstance(value, dict) else None
+        if value.get("code") != "0" or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get("instId") != name:
+            _fail("EXTERNAL_RESPONSE_INVALID")
+        row = rows[0]
+        price, shares = _number(row.get("last"), minimum=0), _optional(row.get("volCcy24h"), minimum=0)
+        stamp = row.get("ts")
+        # The service's time here is when it produced this ticker, not when the last trade happened.
+        return {"source": OKX, "id": name, "observed_at": observed, "price": price, "bid": _optional(row.get("bidPx"), minimum=0),
+                "ask": _optional(row.get("askPx"), minimum=0),
+                "volume_24h_usd": None if shares is None else shares * price,      # shares traded times the last price: an approximation
+                "venue_time": _moment(int(stamp)) if isinstance(stamp, str) and stamp.isdigit() else None, "venue_time_is": "ticker"}
+
+    def okx_candles(self, name, interval, *, before=None, limit=100):
+        """Up to ``limit`` FINISHED candles older than ``before`` (an aware datetime; default now), oldest first."""
+        if interval not in INTERVALS or type(limit) is not int or not 1 <= limit <= 100:
+            _fail("INVALID_EXTERNAL_ID")
+        url = f"{_HOSTS[OKX]}/api/v5/market/history-candles?instId={self._okx_instrument(name)}&bar={_OKX_BAR[interval]}&limit={limit}"
+        if before is not None:
+            url += f"&after={int(before.timestamp() * 1000)}"
+        value = self._read("GET", url)
+        rows = value.get("data") if isinstance(value, dict) else None
+        if value.get("code") != "0" or not isinstance(rows, list) or len(rows) > limit:
+            _fail("EXTERNAL_RESPONSE_INVALID")
+        result = []
+        for row in rows:
+            if not isinstance(row, list) or len(row) < 9 or not isinstance(row[0], str) or not row[0].isdigit():
+                _fail("EXTERNAL_RESPONSE_INVALID")
+            if row[8] != "1":
+                continue                                     # still forming
+            result.append(_candle(_moment(int(row[0])), row[1], row[2], row[3], row[4], row[6], None))      # volume in shares
+        return _ordered(sorted(result, key=lambda item: item["start"]))
+
+    # ---- Kraken Futures ------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _kraken_symbol(name):
+        if name not in KRAKEN_PERPS:
+            _fail("INVALID_EXTERNAL_ID")
+        return name
+
+    def kraken_ticker(self, name):
+        value = self._read("GET", f"{_HOSTS[KRAKEN]}/derivatives/api/v3/tickers/{self._kraken_symbol(name)}")
+        observed = self._observed()
+        row = value.get("ticker") if isinstance(value, dict) else None
+        if value.get("result") != "success" or not isinstance(row, dict) or row.get("symbol") != name:
+            _fail("EXTERNAL_RESPONSE_INVALID")
+        if row.get("suspended") is True:
+            _fail("EXTERNAL_MARKET_SUSPENDED")
+        traded = None
+        if isinstance(row.get("lastTime"), str):
+            try:
+                # Nanoseconds are cut to microseconds; the rest is ISO time in UTC.
+                traded = datetime.fromisoformat(re.sub(r"(\.[0-9]{6})[0-9]*Z\Z", r"\1+00:00", row["lastTime"]).replace("Z", "+00:00"))
+            except ValueError:
+                _fail("EXTERNAL_FIELD_INVALID")
+        return {"source": KRAKEN, "id": name, "observed_at": observed, "price": _number(row.get("last"), minimum=0),
+                "reference_price": _optional(row.get("markPrice"), minimum=0), "bid": _optional(row.get("bid"), minimum=0),
+                "ask": _optional(row.get("ask"), minimum=0), "funding_rate": _optional(row.get("fundingRate")),
+                "open_interest": _optional(row.get("openInterest"), minimum=0),
+                "volume_24h_usd": _optional(row.get("volumeQuote"), minimum=0), "venue_time": traded, "venue_time_is": "last trade"}
+
+    def kraken_candles(self, name, interval, start, end):
+        """Candles of one contract from ``start`` to ``end`` (aware datetimes), oldest first, and whether the service has more."""
+        if interval not in INTERVALS:
+            _fail("INVALID_EXTERNAL_ID")
+        value = self._read("GET", f"{_HOSTS[KRAKEN]}/api/charts/v1/trade/{self._kraken_symbol(name)}/{interval}"
+                                  f"?from={int(start.timestamp())}&to={int(end.timestamp())}")
+        rows = value.get("candles") if isinstance(value, dict) else None
+        if not isinstance(rows, list) or len(rows) > 20000:
+            _fail("EXTERNAL_RESPONSE_INVALID")
+        result = []
+        for row in rows:
+            if not isinstance(row, dict):
+                _fail("EXTERNAL_RESPONSE_INVALID")
+            result.append(_candle(_moment(row.get("time")), row.get("open"), row.get("high"), row.get("low"), row.get("close"),
+                                  row.get("volume"), None))
+        return _ordered(result), value.get("more_candles") is True
 
     # ---- Polymarket ---------------------------------------------------------------------------------------
 
@@ -390,6 +502,10 @@ class ExternalMarkets:
             return self.polymarket_market(identifier)
         if source == KALSHI:
             return self.kalshi_market(identifier)
+        if source == OKX:
+            return self.okx_ticker(identifier)
+        if source == KRAKEN:
+            return self.kraken_ticker(identifier)
         _fail("INVALID_EXTERNAL_SOURCE")
 
 

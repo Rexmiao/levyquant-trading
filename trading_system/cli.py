@@ -83,16 +83,17 @@ def parser():
     compare.add_argument("--underlying", required=True)
     compare.add_argument("--forecast", required=True, help="Path of the forecast CSV")
     compare.add_argument("--window", type=int, default=21)
-    sources = ["hyperliquid", "binance", "polymarket", "kalshi"]
+    sources = ["hyperliquid", "okx", "kraken", "binance", "polymarket", "kalshi"]
     ext = commands.add_parser("ext-quote", help="Read-only: one current reading from another market (a stock or index perpetual on "
                                                 "Hyperliquid, a stock token on Binance, an event market on Polymarket or Kalshi). No account, no order")
     ext.add_argument("--source", required=True, choices=sources)
-    ext.add_argument("--id", dest="external_id", required=True, help="For example xyz:XYZ100, NVDABUSDT, a Polymarket slug, a Kalshi ticker")
+    ext.add_argument("--id", dest="external_id", required=True,
+                     help="For example xyz:XYZ100, NVDA-USDT-SWAP, PF_NVDAXUSD, NVDABUSDT, a Polymarket slug, a Kalshi ticker")
     ext = commands.add_parser("ext-find", help="Read-only: look for instruments by a word, the most traded first")
     ext.add_argument("--source", required=True, choices=sources)
     ext.add_argument("--query", required=True, help="A word such as NVDA or fed; for Kalshi a series such as KXFED")
     ext = commands.add_parser("ext-history", help="Read-only: download candles of one instrument and save them under the runtime folder")
-    ext.add_argument("--source", required=True, choices=["hyperliquid", "binance"])
+    ext.add_argument("--source", required=True, choices=["hyperliquid", "okx", "kraken", "binance"])
     ext.add_argument("--id", dest="external_id", required=True)
     ext.add_argument("--interval", default="1h", choices=["5m", "15m", "1h", "4h", "1d"])
     ext.add_argument("--days", type=int, default=400)

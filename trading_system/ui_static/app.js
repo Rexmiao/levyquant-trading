@@ -30,6 +30,7 @@ const ZH = {
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
   "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
+  "ext.composite": "较上个美股收盘，{n} 家平台的中位数，剔除 {x} 家", "ext.inconsistent": "各平台不一致",
   "ext.failed": "读取失败", "ext.old": "已过时", "ext.ago": "前", "ext.funding": "资金费率", "ext.volume": "24 小时成交",
   "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
   "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
@@ -64,6 +65,7 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "ext.composite": "since the last US close, median of {n} venues, {x} left out", "ext.inconsistent": "venues disagree",
   "ext.failed": "read failed", "ext.old": "stale", "ext.ago": "ago", "ext.funding": "funding", "ext.volume": "24h volume",
   "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
   "book.error": "The recorded fills do not add up, so no book can be shown. This needs a person to look: ",
@@ -317,7 +319,15 @@ function render() {
         : [item.question, item.funding_rate === undefined ? null : t("ext.funding") + " " + (Number(item.funding_rate) * 100).toFixed(4) + "%",
            item.volume_24h_usd === undefined ? null : t("ext.volume") + " " + Math.round(Number(item.volume_24h_usd)).toLocaleString() + " USD"].filter(Boolean).join(" · ");
       // A reading older than fifteen minutes is marked: it says what the market was, not what it is.
-      return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, item.failed ? "—" : String(item.price ?? "—")),
+      const composite = item.source === "composite";
+      const figure = item.failed ? "—" : composite ? (item.move_percent === undefined ? "—" : (item.move_percent > 0 ? "+" : "") + Number(item.move_percent).toFixed(2) + "%")
+        : String(item.price ?? "—");
+      if (composite && !item.failed) {
+        return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, figure),
+          el("td", null, t("ext.composite", { n: String(item.venues_used), x: String(item.venues_excluded) }) + (item.inconsistent ? " · " + t("ext.inconsistent") : ""),
+            el("br"), el("span", { class: "fine" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : ""))));
+      }
+      return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, figure),
         el("td", null, detail, detail ? el("br") : "", el("span", { class: "fine" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : ""))));
     }))), el("p", { class: "fine" }, t("ext.note")));
   }

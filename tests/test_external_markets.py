@@ -51,6 +51,13 @@ class Service:
                         "close_time": "2026-12-09T18:55:00Z", "status": "active"}
                        for strike, bid, ask in (("4.25", "0.0300", "0.0400"), ("4.00", "0.9500", "0.9600"))]
         self.cursor = ""
+        hour = NOW.replace(minute=0)
+        # Newest first, as the service gives them; the newest is still forming (last field "0").
+        self.okx_candles = [[str(ms(hour - timedelta(hours=offset))), "148.0", "149.0", "147.5", "148.3", "900", "900", "133000", "0" if offset == 0 else "1"]
+                            for offset in range(0, 4)]
+        self.kraken_candles = [{"time": ms(hour - timedelta(hours=offset)), "open": "148.0", "high": "149.0", "low": "147.5", "close": "148.3",
+                                "volume": "131.05"} for offset in range(3, 0, -1)]
+        self.kraken_last, self.kraken_suspended = "2026-11-28T23:49:30.944249120Z", False
 
     def __call__(self, method, url, body):
         self.calls.append((method, url, body))
@@ -70,6 +77,19 @@ class Service:
             symbol = url.split("symbol=")[1]
             return {"symbol": symbol, "lastPrice": "648.00000000", "bidPrice": "647.96000000", "askPrice": "648.00000000",
                     "quoteVolume": "681326.35", "count": 4822, "closeTime": ms(NOW) - 30000}
+        if url.startswith("https://www.okx.com/api/v5/market/ticker"):
+            name = url.split("instId=")[1]
+            return {"code": "0", "data": [{"instId": name, "last": "148.11", "bidPx": "148.10", "askPx": "148.12", "volCcy24h": "523500.5",
+                                           "vol24h": "523500.5", "ts": str(ms(NOW) - 1000)}]}
+        if url.startswith("https://www.okx.com/api/v5/market/history-candles"):
+            return {"code": "0", "data": self.okx_candles}
+        if url.startswith("https://futures.kraken.com/derivatives/api/v3/tickers/"):
+            name = url.rsplit("/", 1)[1]
+            return {"result": "success", "ticker": {"symbol": name, "last": 147.98, "lastTime": self.kraken_last, "markPrice": 148.05,
+                                                    "bid": 147.99, "ask": 148.04, "volumeQuote": 1132660.4, "openInterest": 31322.8,
+                                                    "fundingRate": 0.00001, "suspended": self.kraken_suspended}}
+        if url.startswith("https://futures.kraken.com/api/charts/"):
+            return {"candles": self.kraken_candles, "more_candles": False}
         if url.startswith(PM + "slug="):
             return [self.polymarket] if url.endswith(self.polymarket["slug"]) else []
         if url.startswith(PM):
@@ -101,6 +121,10 @@ def refused(code, function, *args, **kwargs):
     ("GET", BN + "klines?symbol=BTCUSDT&interval=5m&limit=10&startTime=1795908600000", None),
     ("GET", BN + "ticker/24hr?symbol=QQQBUSDT", None), ("GET", PM + "slug=" + SLUG, None),
     ("GET", PM + "limit=100&offset=200&closed=false&order=volume24hr&ascending=false", None),
+    ("GET", "https://www.okx.com/api/v5/market/ticker?instId=NVDA-USDT-SWAP", None),
+    ("GET", "https://www.okx.com/api/v5/market/history-candles?instId=QQQ-USDT-SWAP&bar=1H&limit=100&after=1795908600000", None),
+    ("GET", "https://futures.kraken.com/derivatives/api/v3/tickers/PF_NVDAXUSD", None),
+    ("GET", "https://futures.kraken.com/api/charts/v1/trade/PF_QQQXUSD/1h?from=1795900000&to=1795910000", None),
     ("GET", KA + "/KXFED-26DEC-T4.00", None), ("GET", KA + "?limit=1000&status=open&series_ticker=KXFED", None),
     ("GET", KA + "?limit=1000&event_ticker=KXFED-26DEC", None),
     ("POST", HL, {"type": "perpDexs"}), ("POST", HL, {"type": "metaAndAssetCtxs", "dex": "xyz"}),
@@ -118,6 +142,12 @@ def test_the_read_requests_this_module_makes_are_permitted(method, url, body):
     ("POST", BN + "order", {"symbol": "NVDABUSDT"}), ("DELETE", BN + "ticker/24hr?symbol=QQQBUSDT", None),
     ("GET", BN + "klines?symbol=NVDABUSDT&interval=1h&limit=10@evil.example", None),
     ("GET", "https://data-api.binance.vision.evil.example/api/v3/ticker/24hr?symbol=QQQBUSDT", None),
+    ("GET", "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP", None), ("GET", "https://www.okx.com/api/v5/account/balance", None),
+    ("POST", "https://www.okx.com/api/v5/trade/order", {"instId": "NVDA-USDT-SWAP"}), ("GET", "https://www.okx.com/api/v5/market/ticker?instId=NVDA-USDT-SWAP&x=1", None),
+    ("GET", "https://www.okx.com/api/v5/market/history-candles?instId=NVDA-USDT-SWAP&bar=1s&limit=100", None),
+    ("GET", "https://futures.kraken.com/derivatives/api/v3/tickers/PF_XBTUSD", None), ("GET", "https://futures.kraken.com/derivatives/api/v3/accounts", None),
+    ("POST", "https://futures.kraken.com/derivatives/api/v3/sendorder", {"symbol": "PF_NVDAXUSD"}),
+    ("GET", "https://futures.kraken.com/api/charts/v1/trade/PF_NVDAXUSD/1h?from=1&to=2&x=3", None),
     ("GET", PM + "slug=../../x", None), ("GET", PM + "slug=abc&closed=true", None), ("GET", "https://clob.polymarket.com/order", None),
     ("GET", KA + "/../portfolio/balance", None), ("GET", "https://api.elections.kalshi.com/trade-api/v2/portfolio/orders", None),
     ("GET", KA + "?limit=10&status=open&series_ticker=KX FED", None), ("POST", KA, {"ticker": "KXFED"}),
@@ -242,15 +272,15 @@ def test_a_kalshi_event_is_listed_whole_or_not_at_all():
 def test_a_snapshot_reads_the_watchlist_once_and_appends_every_reading_and_every_failure(tmp_path):
     markets, service = reader()
     first = external_store.snapshot(tmp_path, markets=markets)
-    assert first["status"] == "EXTERNAL_SNAPSHOT_SAVED" and first["read"] == 7 and first["failed"] == []
+    assert first["status"] == "EXTERNAL_SNAPSHOT_SAVED" and first["read"] == 14 and first["failed"] == []
     assert first["orders_submitted"] is False and first["account_queries"] is False
-    assert sum(1 for call in service.calls if call[2] and call[2].get("type") == "metaAndAssetCtxs") == 1      # one request for three contracts
+    assert sum(1 for call in service.calls if call[2] and call[2].get("type") == "metaAndAssetCtxs") == 2      # one request per venue, not per contract
     assert json.loads((tmp_path / "external" / "watchlist.json").read_text(encoding="utf-8")) == external_store.DEFAULT_WATCHLIST
     service.fail = {"SPYBUSDT": "EXTERNAL_RATE_LIMITED"}
     second = external_store.snapshot(tmp_path, markets=markets)
-    assert second["read"] == 6 and second["failed"] == [{"source": "binance", "id": "SPYBUSDT", "code": "EXTERNAL_RATE_LIMITED"}]
+    assert second["read"] == 13 and second["failed"] == [{"source": "binance", "id": "SPYBUSDT", "code": "EXTERNAL_RATE_LIMITED"}]
     lines = [json.loads(line) for line in (tmp_path / "external" / "snapshots" / "2026-11-28.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == 14 and [line for line in lines if line.get("failed")] == [
+    assert len(lines) == 28 and [line for line in lines if line.get("failed")] == [
         {"source": "binance", "id": "SPYBUSDT", "observed_at": "2026-11-28T23:50:00Z", "failed": "EXTERNAL_RATE_LIMITED"}]
     assert lines[0]["id"] == "xyz:XYZ100" and lines[0]["price"] == 26642.0 and lines[0]["observed_at"] == "2026-11-28T23:50:00Z"
 
@@ -339,7 +369,7 @@ def test_collecting_repeats_the_snapshot_and_stops_cleanly(tmp_path, capsys):
     markets, service = reader()
     waits = []
     result = external_store.collect(tmp_path, every=300, rounds=3, markets=markets, sleeper=waits.append)
-    assert result["rounds"] == 3 and waits == [300, 300] and result["last"]["read"] == 7
+    assert result["rounds"] == 3 and waits == [300, 300] and result["last"]["read"] == 14
     assert len(capsys.readouterr().out.strip().splitlines()) == 3
 
     def interrupted(seconds):
@@ -375,9 +405,67 @@ def test_the_panel_shows_the_newest_saved_reading_of_each_instrument_with_its_ag
     path = tmp_path / "external" / "snapshots" / "2026-11-28.jsonl"
     path.write_text(path.read_text(encoding="utf-8") + "not json\n{\"source\": 5}\n", encoding="utf-8")       # damaged lines are skipped
     rows = external_store.latest_readings(tmp_path, now=NOW + timedelta(minutes=30))
-    assert len(service.calls) == calls and len(rows) == 7
+    assert len(service.calls) == calls and len(rows) == 14
     by_id = {row["id"]: row for row in rows}
     assert by_id["xyz:XYZ100"]["price"] == 26642.0 and by_id["xyz:XYZ100"]["age_seconds"] == 1500 and "funding_rate" in by_id["xyz:XYZ100"]
     assert by_id["SPYBUSDT"] == {"source": "binance", "id": "SPYBUSDT", "observed_at": "2026-11-28T23:55:00Z", "age_seconds": 1500,
                                  "failed": "EXTERNAL_RATE_LIMITED"}                    # the earlier good value is not put in its place
     assert external_store.latest_readings(tmp_path / "nothing-here", now=NOW) == []
+
+
+# ---- OKX and Kraken ------------------------------------------------------------------------------------------
+
+def test_a_perpetual_on_okx_is_read_with_its_volume_in_dollars_and_the_time_said_to_be_the_tickers():
+    from trading_system.external_markets import KRAKEN, OKX
+    markets, service = reader()
+    row = markets.reading(OKX, "NVDA-USDT-SWAP")
+    assert (row["price"], row["bid"], row["ask"]) == (148.11, 148.10, 148.12) and row["volume_24h_usd"] == pytest.approx(523500.5 * 148.11)
+    assert row["venue_time"] == NOW - timedelta(seconds=1) and row["venue_time_is"] == "ticker"        # not the time of the last trade
+    candles = markets.okx_candles("NVDA-USDT-SWAP", "1h", before=NOW)
+    assert len(candles) == 3 and candles[0]["start"] < candles[-1]["start"] and candles[-1]["volume"] == 900.0      # the forming one is left out
+    for bad in ("BTC-USDT-SWAP", "NVDA-USDT", "nvda-usdt-swap", None):
+        refused("INVALID_EXTERNAL_ID", markets.reading, OKX, bad)
+    service.fail = {"okx.com": "EXTERNAL_RATE_LIMITED"}
+    refused("EXTERNAL_RATE_LIMITED", markets.reading, OKX, "NVDA-USDT-SWAP")
+
+
+def test_a_perpetual_on_kraken_is_read_with_the_time_of_its_last_trade():
+    from trading_system.external_markets import KRAKEN
+    markets, service = reader()
+    row = markets.reading(KRAKEN, "PF_NVDAXUSD")
+    assert (row["price"], row["reference_price"], row["funding_rate"], row["open_interest"]) == (147.98, 148.05, 0.00001, 31322.8)
+    assert row["venue_time"] == datetime(2026, 11, 28, 23, 49, 30, 944249, tzinfo=timezone.utc) and row["venue_time_is"] == "last trade"
+    assert round(row["volume_24h_usd"]) == 1132660
+    candles, more = markets.kraken_candles("PF_NVDAXUSD", "1h", NOW - timedelta(hours=4), NOW)
+    assert len(candles) == 3 and more is False and candles[0]["close"] == 148.3
+    service.kraken_suspended = True
+    refused("EXTERNAL_MARKET_SUSPENDED", markets.reading, KRAKEN, "PF_NVDAXUSD")
+    service.kraken_suspended, service.kraken_last = False, "not a time"
+    refused("EXTERNAL_FIELD_INVALID", markets.reading, KRAKEN, "PF_NVDAXUSD")
+    refused("INVALID_EXTERNAL_ID", markets.reading, KRAKEN, "PF_XBTUSD")
+
+
+def test_history_from_a_service_that_pages_backwards_is_joined_oldest_first(tmp_path):
+    markets, service = reader()
+    hour = NOW.replace(minute=0)
+    every = [[str(ms(hour - timedelta(hours=offset))), "148.0", "149.0", "147.5", "148.3", "900", "900", "133000", "0" if offset == 0 else "1"]
+             for offset in range(0, 251)]
+    original = Service.__call__
+
+    class Paged(Service):
+        def __call__(self, method, url, body):
+            if "history-candles" in url:
+                self.calls.append((method, url, body))
+                after = int(url.split("after=")[1]) if "after=" in url else 10 ** 15
+                return {"code": "0", "data": [row for row in every if int(row[0]) < after][:100]}       # newest first, a hundred at a time
+            return original(self, method, url, body)
+    service.__class__ = Paged
+    result = external_store.download_history(tmp_path, source="okx", identifier="NVDA-USDT-SWAP", interval="1h", days=30, markets=markets)
+    assert result["status"] == "EXTERNAL_HISTORY_SAVED" and result["rows"] == 250 and result["gaps"] == 0 and result["complete"] is True
+    saved = external_store.load_history(tmp_path, "okx", "NVDA-USDT-SWAP", "1h")
+    assert saved[0]["start"] == hour - timedelta(hours=250) and saved[-1]["start"] == hour - timedelta(hours=1)
+    manifest = json.loads((tmp_path / "external" / "history" / "okx" / "NVDA-USDT-SWAP_1h.json").read_text(encoding="utf-8"))
+    assert manifest["volume_unit"] == "shares"
+    kraken = external_store.download_history(tmp_path, source="kraken", identifier="PF_NVDAXUSD", interval="1h", days=2, markets=markets)
+    assert kraken["status"] == "EXTERNAL_HISTORY_SAVED" and kraken["rows"] == 3
+    assert [row["id"] for row in external_store.find(source="okx", query="qqq", markets=reader()[0])["results"]] == ["QQQ-USDT-SWAP"]

@@ -22,11 +22,18 @@ from pathlib import Path
 import re
 import time
 
-from .external_markets import (BINANCE, BINANCE_REFERENCE, BINANCE_STOCK_TOKENS, HYPERLIQUID, INTERVALS, KALSHI, POLYMARKET, SOURCES,
-                               ExternalDataError, ExternalMarkets)
+from .external_markets import (BINANCE, BINANCE_REFERENCE, BINANCE_STOCK_TOKENS, HYPERLIQUID, INTERVALS, KALSHI, KRAKEN, KRAKEN_PERPS, OKX,
+                               OKX_SWAPS, POLYMARKET, SOURCES, ExternalDataError, ExternalMarkets)
 
-DEFAULT_WATCHLIST = {HYPERLIQUID: ["xyz:XYZ100", "xyz:SP500", "xyz:NVDA"],
+_WITH_HISTORY = (BINANCE, HYPERLIQUID, OKX, KRAKEN)
+
+DEFAULT_WATCHLIST = {HYPERLIQUID: ["xyz:XYZ100", "xyz:SP500", "xyz:NVDA", "io:NVDA"],
+                     OKX: ["NVDA-USDT-SWAP", "QQQ-USDT-SWAP", "SPY-USDT-SWAP"],
+                     KRAKEN: ["PF_NVDAXUSD", "PF_QQQXUSD", "PF_SPYXUSD"],
                      BINANCE: ["NVDABUSDT", "SPYBUSDT", "QQQBUSDT", "BTCUSDT"], POLYMARKET: [], KALSHI: []}
+# The list of the first version; a copy the user never changed is replaced by the new starting list.
+_FIRST_WATCHLIST = {HYPERLIQUID: ["xyz:XYZ100", "xyz:SP500", "xyz:NVDA"],
+                    BINANCE: ["NVDABUSDT", "SPYBUSDT", "QQQBUSDT", "BTCUSDT"], POLYMARKET: [], KALSHI: []}
 MAX_WATCHLIST = 60
 MIN_SECONDS_BETWEEN_SNAPSHOTS = 30
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}\Z")
@@ -65,6 +72,9 @@ def load_watchlist(runtime_dir):
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ExternalDataError("INVALID_WATCHLIST") from None
+    if value == _FIRST_WATCHLIST:
+        _atomic(path, json.dumps(DEFAULT_WATCHLIST, indent=2).encode("utf-8"))
+        value = json.loads(json.dumps(DEFAULT_WATCHLIST))
     if not isinstance(value, dict) or not set(value) <= set(SOURCES):
         raise ExternalDataError("INVALID_WATCHLIST")
     items = []
@@ -130,6 +140,11 @@ def snapshot(runtime_dir, *, markets=None, send=None):
             handle.write(json.dumps(line, sort_keys=True, allow_nan=False) + "\n")
     good = [line for line in lines if "failed" not in line]
     alerts = _alerts(runtime_dir, good, markets, send)
+    if alerts.get("composites"):
+        # One line per group: the picture the venues give together, with who was used and who was left out.
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            for line in alerts["composites"]:
+                handle.write(json.dumps(line, sort_keys=True, allow_nan=False) + "\n")
     return {"status": "EXTERNAL_SNAPSHOT_SAVED" if good or not items else "EXTERNAL_SNAPSHOT_FAILED", "observed_at": _plain(started),
             "alerts": alerts,
             "read": len(good), "failed": failed, "requests": markets.requests, "saved_to": str(path),
@@ -170,7 +185,7 @@ def _csv(candles):
 def load_history(runtime_dir, source, identifier, interval):
     """Saved candles, oldest first. Raises when nothing was saved or the file is not as written."""
     name = identifier.replace(":", "_")
-    if source not in (BINANCE, HYPERLIQUID) or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS:
+    if source not in _WITH_HISTORY or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS:
         raise ExternalDataError("INVALID_EXTERNAL_ID")
     path = _folder(runtime_dir) / "history" / source / f"{name}_{interval}.csv"
     try:
@@ -189,22 +204,38 @@ def load_history(runtime_dir, source, identifier, interval):
     return candles
 
 
-def download_history(runtime_dir, *, source, identifier, interval="1h", days=400, markets=None, max_requests=60):
+def download_history(runtime_dir, *, source, identifier, interval="1h", days=400, markets=None, max_requests=160):
     """Download candles of one instrument and save them. Pages are joined by time; a disagreement fails the download."""
     markets = markets or ExternalMarkets()
     summary = {"status": "FAILED", "source": source, "id": identifier, "interval": interval, "orders_submitted": False,
                "account_queries": False}
     try:
         name = identifier.replace(":", "_") if isinstance(identifier, str) else ""
-        if (source not in (BINANCE, HYPERLIQUID) or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS
+        if (source not in _WITH_HISTORY or not _SAFE_NAME.fullmatch(name) or interval not in INTERVALS
                 or type(days) is not int or not 1 <= days <= 3000):
             raise ExternalDataError("INVALID_EXTERNAL_ID")
         now = markets.clock().astimezone(timezone.utc)
         cursor, step, found, used = now - timedelta(days=days), timedelta(seconds=_STEP[interval]), {}, 0
-        while cursor < now and used < max_requests:
+        if source == OKX:
+            # This service pages backwards: a hundred finished candles older than a moment, then older still.
+            oldest, start, complete = now, cursor, False
+            while used < max_requests:
+                used += 1
+                page = markets.okx_candles(identifier, interval, before=oldest, limit=100)
+                fresh = [row for row in page if row["start"] >= start and row["start"] not in found]
+                for row in fresh:
+                    found[row["start"]] = row
+                if not page or page[0]["start"] <= start or not fresh:
+                    complete = True                          # reached the start asked for, or the first candle there is
+                    break
+                oldest = page[0]["start"]
+            cursor = now if complete else cursor
+        while source != OKX and cursor < now and used < max_requests:
             used += 1
             if source == BINANCE:
                 page = markets.binance_candles(identifier, interval, start=cursor, limit=1000)
+            elif source == KRAKEN:
+                page, _ = markets.kraken_candles(identifier, interval, cursor, min(now, cursor + step * 2000))
             else:
                 page = markets.hyperliquid_candles(identifier, interval, cursor, min(now, cursor + step * 4000))
             for row in page:
@@ -215,8 +246,8 @@ def download_history(runtime_dir, *, source, identifier, interval="1h", days=400
                 found[row["start"]] = row
             if page and page[-1]["start"] + step > cursor:
                 cursor = page[-1]["start"] + step
-            elif source == HYPERLIQUID:
-                cursor += step * 4000                        # an empty window: the contract did not exist yet
+            elif source in (HYPERLIQUID, KRAKEN):
+                cursor += step * (4000 if source == HYPERLIQUID else 2000)       # an empty window: the contract did not exist yet
             else:
                 break                                        # Binance answers from the first candle on, so empty means none
         # A candle that has not finished is not history yet.
@@ -229,6 +260,8 @@ def download_history(runtime_dir, *, source, identifier, interval="1h", days=400
         manifest = {"source": source, "id": identifier, "interval": interval, "rows": len(candles), "fetched_at": _plain(now),
                     "first": _plain(candles[0]["start"]), "last": _plain(candles[-1]["start"]), "sha256": hashlib.sha256(data).hexdigest(),
                     "complete": cursor >= now, "times": "UTC, start of each candle",
+                    "volume_unit": {BINANCE: "tokens", HYPERLIQUID: "contracts (one share or index unit each)", OKX: "shares",
+                                    KRAKEN: "contracts as the service reports them; unit not confirmed"}[source],
                     "what_this_is": "candles of another market that tracks a US stock or index; not prices of the stock itself"}
         _atomic(path.with_suffix(".json"), json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
         gaps = sum(1 for earlier, later in zip(candles, candles[1:]) if later["start"] - earlier["start"] > step)
@@ -270,8 +303,9 @@ def find(*, source, query, markets=None, limit=25):
                     "results": [{key: value for key, value in _plain(row).items()
                                  if key in ("id", "question", "price", "bid", "ask", "volume_24h_contracts", "open_interest", "closes_at")
                                  and value is not None} for row in rows[:400]], "orders_submitted": False}
-        elif source == BINANCE:
-            rows = [{"source": BINANCE, "id": name} for name in BINANCE_STOCK_TOKENS + BINANCE_REFERENCE if word in name.casefold()]
+        elif source in (BINANCE, OKX, KRAKEN):
+            names = {BINANCE: BINANCE_STOCK_TOKENS + BINANCE_REFERENCE, OKX: OKX_SWAPS, KRAKEN: KRAKEN_PERPS}[source]
+            rows = [{"source": source, "id": name} for name in names if word in name.casefold()]
         else:
             raise ExternalDataError("INVALID_EXTERNAL_SOURCE")
         rows.sort(key=lambda row: -(row.get("volume_24h_usd") or row.get("volume_24h_contracts") or 0))
@@ -322,8 +356,18 @@ def latest_readings(runtime_dir, *, now, files=2):
         if "failed" in row:
             item["failed"] = row["failed"]
         else:
-            for key in ("price", "bid", "ask", "funding_rate", "open_interest", "volume_24h_usd", "question"):
+            for key in ("price", "bid", "ask", "funding_rate", "open_interest", "volume_24h_usd", "question", "move_percent",
+                        "spread_points", "since_close"):
                 if isinstance(row.get(key), (int, float, str)) and not isinstance(row.get(key), bool):
                     item[key] = row[key]
+            if row.get("source") == "composite":
+                item.update(venues_used=len(row.get("venues_used") or []), venues_excluded=len(row.get("venues_excluded") or []),
+                            inconsistent=row.get("inconsistent") is True, alerts_apply_now=row.get("alerts_apply_now") is True)
+            if isinstance(row.get("venue_time"), str):
+                try:
+                    item["last_trade_age_seconds"] = max(0, int((seen - datetime.fromisoformat(row["venue_time"].replace("Z", "+00:00"))).total_seconds())) \
+                        if row.get("venue_time_is") == "last trade" else None
+                except ValueError:
+                    pass
         result.append(item)
     return result
