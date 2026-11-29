@@ -33,6 +33,8 @@ const ZH = {
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
   "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
+  "alerts.test": "发一条测试消息到我的手机", "alerts.testsent": "已发出，请看手机。", "alerts.testfailed": "没有发出：",
+  "alerts.nonotice": "还没有设置手机通知，提醒只会写进文件。",
   "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
   "alerts.enabled": "开启提醒", "alerts.save": "保存提醒设置", "alerts.saved": "已保存，下一次读数时生效。", "alerts.failed": "没有保存：",
   "alerts.note": "下一次读数时生效。这些是关于其他市场的提醒，不会下任何订单。起始值来自对 29 个周末的研究，你可以自己改。",
@@ -79,6 +81,8 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "alerts.testsent": "Sent. Look at your phone.", "alerts.testfailed": "Not sent: ",
+  "alerts.nonotice": "Phone notices are not set up yet: alerts are only written to a file.",
   "alerts.saved": "Saved. It takes effect at the next snapshot.", "alerts.failed": "Not saved: ",
   "alerts.threshold": "threshold %", "alerts.now": "now", "alerts.nodata": "no reading yet", "alerts.would": "would alert at this threshold",
   "alerts.error": "The alert settings cannot be read: ",
@@ -375,6 +379,8 @@ function renderExternal(state) {
       el("td", { class: "nowrap" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : "")), remove);
   }));
 
+  $("#notify-test").disabled = !state.notices_configured;
+  if (!state.notices_configured && !$("#alert-answer").textContent) $("#alert-answer").textContent = t("alerts.nonotice");
   const form = $("#alert-form"), problem = $("#alert-error");
   problem.hidden = !settings.error;
   if (settings.error) problem.textContent = t("alerts.error") + settings.error;
@@ -454,6 +460,13 @@ function start() {
   $("#alert-form").addEventListener("submit", saveAlertSettings);
   $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
   $("#group-form").addEventListener("submit", addGroup);
+  $("#notify-test").addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    let result;
+    try { result = await api("/api/act/notify-test", {}); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+    $("#alert-answer").textContent = result.status === "NOTIFY_TEST_SENT" ? t("alerts.testsent") : t("alerts.testfailed") + (result.reason || result.status);
+  });
   $("#watch-form").addEventListener("submit", addWatched);
 $("#ticket").addEventListener("submit", (event) => {
     event.preventDefault();

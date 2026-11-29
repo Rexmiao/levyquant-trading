@@ -78,8 +78,17 @@ def snapshot(runtime):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "external": external, "alert_settings": alert_settings, "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
+
+
+def _notices_configured():
+    """Whether the local settings for phone notices exist and can be read. Never the settings themselves."""
+    from . import notify
+    try:
+        return notify.load_settings() is not None
+    except notify.NotifyError:
+        return False
 
 
 def act(runtime, action, body):
@@ -128,6 +137,17 @@ def _act(runtime, action, body):
         except external_alerts.ExternalDataError as error:
             return {"status": "REJECTED", "reason": error.code}
         return {"status": "EXTERNAL_SETTINGS_SAVED"}
+    if action == "notify-test":
+        # One message to the owner's own phone, on the owner's click. Nothing about orders.
+        from . import notify
+        try:
+            settings = notify.load_settings()
+            if settings is None:
+                return {"status": "REJECTED", "reason": "NOTIFY_NOT_CONFIGURED"}
+            notify.send(settings, "✅ Lévy Quant Trading System：这是从面板发出的测试消息。", urgent=True)
+        except notify.NotifyError as error:
+            return {"status": "REJECTED", "reason": error.code}
+        return {"status": "NOTIFY_TEST_SENT"}
     if action == "alert-settings":
         # Reminders about other markets only: thresholds, when they apply, on or off. Nothing here touches an order.
         from . import external_alerts

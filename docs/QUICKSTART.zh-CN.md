@@ -1,0 +1,101 @@
+# 快速上手
+
+[English](QUICKSTART.md)
+
+这一页只讲日常怎么用。每一步为什么这样设计，见[规格](../SPEC.zh-CN.md)；各平台代码是什么，见[代码对照表](EXTERNAL_MARKETS.zh-CN.md)。
+
+本系统只连模拟账户，不支持实盘。
+
+## 一、平时只需要开两个窗口
+
+在项目文件夹的 `scripts` 目录里，双击这两个文件：
+
+| 双击 | 作用 | 什么时候开 |
+| --- | --- | --- |
+| `start-collector.bat` | 每五分钟读一次其他市场的行情，到阈值时提醒，并听你在 Telegram 上发的指令 | 想收提醒时一直开着，周末也开 |
+| `start-panel.bat` | 在浏览器里打开面板 | 想看或想改设置时 |
+
+关掉窗口就是停止。电脑休眠时它们也会暂停。
+
+## 二、面板上能做什么
+
+| 区域 | 能看 | 能改 |
+| --- | --- | --- |
+| 顶部 | 运行方式、是否暂停、盯盘是否在运行 | 暂停、恢复 |
+| 票据 | 你记录的订单及其状态 | 记录、确认、撤回（股票和期权） |
+| 持仓与盈亏 | 系统自己的持仓、今日和累计盈亏 | — |
+| 其他市场 | 各组较上个美股收盘的涨跌，各平台分别的读数 | 提醒阈值、提醒时段、开关、分组、要读哪些代码 |
+| 每日报告 | 收盘前撤了哪些单、当日结果 | — |
+
+## 三、手机上（Telegram）
+
+给你的机器人发下面这些话，几秒内会收到回复。采集窗口必须开着。
+
+| 发送 | 效果 |
+| --- | --- |
+| `状态` | 提醒设置和各组现在的读数 |
+| `阈值 NVDA 1.5` | 把英伟达的提醒阈值改成 1.5% |
+| `提醒 关` / `提醒 开` | 关闭或开启提醒 |
+| `时段 休市` / `时段 周末` | 美股休市时都提醒，或只在周末和假期 |
+| `帮助` | 这张表 |
+
+手机上只能改提醒，不能下单、确认订单或暂停交易。
+
+## 四、会收到哪些提醒
+
+- **会响的**：订单结果不明、当日亏损到线、止损没有在保护、盯盘停止了、周末某个组的涨跌超过你设的阈值。
+- **静音的**：订单发出、成交、每日结果。
+
+手机静音时不会出声，只有横幅。
+
+## 五、命令行（可选）
+
+面板能做的事命令行也能做。先在 PowerShell 里设两个简称：
+
+```powershell
+$py = "D:\Dropbox\量化反思总结\个人量化交易系统\trading-system\.venv\Scripts\python.exe"
+$run = "$env:LOCALAPPDATA\TradingSystem\runtime"
+```
+
+| 想做什么 | 命令 |
+| --- | --- |
+| 看提醒设置和最新读数 | `& $py -m trading_system --runtime-dir $run ext-alerts` |
+| 改阈值 | `& $py -m trading_system --runtime-dir $run ext-alerts --set NVDA=1.5` |
+| 读一个数 | `& $py -m trading_system ext-quote --source hyperliquid --id xyz:NVDA` |
+| 多读一个代码 | `& $py -m trading_system --runtime-dir $run ext-watch --add xyz:AAPL` |
+| 看持仓和盈亏 | `& $py -m trading_system --runtime-dir $run positions` |
+| 给手机发测试消息 | `& $py -m trading_system notify-test` |
+
+## 六、开始模拟交易之前
+
+这三步只做一次，都要你本人在美股盘中运行，后两步各下一张不会成交的模拟单：
+
+1. 只读核对：`auth status`、`market-check`、`option-check --underlying SPY`。
+2. 股票验收：`paper-accept`。
+3. 期权验收：`paper-accept-option`。
+
+另外要写一份限额文件，规定每单多少股、每单多少钱、每日最多亏多少。期权要在里面加 `options` 部分。没有限额文件时系统只按每单 1 股运行，也不能用票据。写法见[说明文件](../README.zh-CN.md)。
+
+## 七、常见情况
+
+| 现象 | 原因 |
+| --- | --- |
+| 手机没收到提醒 | 涨跌没到阈值是最常见的原因。面板"其他市场"里能看到现在离阈值多远 |
+| Telegram 发了话没回复 | 采集窗口没开；或消息不是从你自己的私聊发的 |
+| 面板打不开 | `start-panel.bat` 的窗口被关了 |
+| 读数旁边写着"已过时" | 采集窗口没开，面板显示的是上一次存下来的读数 |
+| 某家平台标着"太久，不参与合成" | 那家最后一笔成交超过五分钟，系统没有用它 |
+
+## 八、文件在哪里
+
+都在你自己的电脑上，不在代码仓库里，也不在同步盘里：
+
+| 文件 | 位置 |
+| --- | --- |
+| 手机通知的设置（含机器人密钥，不要外传） | `%LOCALAPPDATA%\TradingSystem\notify.json` |
+| 提醒阈值和分组 | `%LOCALAPPDATA%\TradingSystem\runtime\external\alerts.json` |
+| 读哪些代码 | `%LOCALAPPDATA%\TradingSystem\runtime\external\watchlist.json` |
+| 每五分钟的读数 | `%LOCALAPPDATA%\TradingSystem\runtime\external\snapshots\` |
+| 每日报告和结果 | `%LOCALAPPDATA%\TradingSystem\runtime\reports\` |
+
+这些文件都不需要手工编辑，面板和命令行都能改。

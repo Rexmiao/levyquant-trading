@@ -1,0 +1,101 @@
+# Quick start
+
+[中文](QUICKSTART.zh-CN.md)
+
+This page is only about everyday use. Why each step is the way it is: see the [specification](../SPEC.md). Which code means what on which venue: see the [reference of codes](EXTERNAL_MARKETS.md).
+
+The system connects to a paper account only. Live trading is not supported.
+
+## 1. Two windows are all you need
+
+In the `scripts` folder of the project, double-click these two files:
+
+| Double-click | What it does | When to keep it open |
+| --- | --- | --- |
+| `start-collector.bat` | Reads the other markets every five minutes, alerts you at your thresholds, and listens to what you send on Telegram | Whenever you want alerts, weekends included |
+| `start-panel.bat` | Opens the panel in your browser | When you want to look or change a setting |
+
+Closing a window stops it. They also pause while the computer sleeps.
+
+## 2. What the panel is for
+
+| Section | You can see | You can change |
+| --- | --- | --- |
+| Top | The mode, whether it is paused, whether the watch loop runs | Pause, resume |
+| Tickets | The orders you recorded and their state | Record, confirm, withdraw (stocks and options) |
+| Positions and result | What the system holds, today's and the total result | — |
+| Other markets | Each group's move since the last US close, and every venue on its own | Thresholds, when alerts apply, on or off, groups, which codes are read |
+| Daily report | What was cancelled before the close, the day's result | — |
+
+## 3. From your phone (Telegram)
+
+Send your bot one of these and it answers within seconds. The collector window must be open.
+
+| Send | What happens |
+| --- | --- |
+| `status` | The alert settings and the latest reading of each group |
+| `set NVDA 1.5` | Nvidia's alert threshold becomes 1.5% |
+| `alerts off` / `alerts on` | Alerts off or on |
+| `when closed` / `when weekend` | Alerts whenever the US market is closed, or on weekends and holidays only |
+| `help` | This list |
+
+From the phone you can only change reminders. You cannot place or confirm an order, or pause trading.
+
+## 4. Which notices you get
+
+- **With sound**: an order with an unknown outcome, the daily loss limit reached, a stop that is not protecting, the watch loop stopping, a group moving past your threshold at the weekend.
+- **Silent**: an order sent, a fill, the day's result.
+
+A muted phone shows a banner and makes no sound.
+
+## 5. The command line (optional)
+
+Whatever the panel does, the command line does too. Set two short names in PowerShell first:
+
+```powershell
+$py = "C:\path\to\trading-system\.venv\Scripts\python.exe"
+$run = "$env:LOCALAPPDATA\TradingSystem\runtime"
+```
+
+| To do this | Run |
+| --- | --- |
+| See the alert settings and latest readings | `& $py -m trading_system --runtime-dir $run ext-alerts` |
+| Change a threshold | `& $py -m trading_system --runtime-dir $run ext-alerts --set NVDA=1.5` |
+| Take one reading | `& $py -m trading_system ext-quote --source hyperliquid --id xyz:NVDA` |
+| Read one more code | `& $py -m trading_system --runtime-dir $run ext-watch --add xyz:AAPL` |
+| See positions and result | `& $py -m trading_system --runtime-dir $run positions` |
+| Send a test message to the phone | `& $py -m trading_system notify-test` |
+
+## 6. Before paper trading starts
+
+Three steps, done once, each run by you during a regular US session. The last two each place one order that cannot fill:
+
+1. Read-only checks: `auth status`, `market-check`, `option-check --underlying SPY`.
+2. Stock acceptance: `paper-accept`.
+3. Option acceptance: `paper-accept-option`.
+
+You also write a limits file: shares per order, dollars per order, the most you may lose in a day. Options need an `options` part in it. Without a limits file the system trades one share per order and takes no tickets. How to write it is in the [README](../README.md).
+
+## 7. When something looks wrong
+
+| What you see | Why |
+| --- | --- |
+| No alert on the phone | Most often the move has not reached the threshold. "Other markets" on the panel shows how far it is |
+| No answer on Telegram | The collector window is not open, or the message did not come from your own private chat |
+| The panel does not open | The `start-panel.bat` window was closed |
+| A reading is marked "stale" | The collector window is not open; the panel shows the last saved reading |
+| A venue is marked "too old, not used in a group" | Its last trade is more than five minutes old, so it was left out |
+
+## 8. Where the files are
+
+All on your own computer, outside the repository and outside any synced folder:
+
+| File | Where |
+| --- | --- |
+| Phone notice settings (holds the bot token: keep it to yourself) | `%LOCALAPPDATA%\TradingSystem\notify.json` |
+| Alert thresholds and groups | `%LOCALAPPDATA%\TradingSystem\runtime\external\alerts.json` |
+| Which codes are read | `%LOCALAPPDATA%\TradingSystem\runtime\external\watchlist.json` |
+| The readings, every five minutes | `%LOCALAPPDATA%\TradingSystem\runtime\external\snapshots\` |
+| Daily reports and results | `%LOCALAPPDATA%\TradingSystem\runtime\reports\` |
+
+None of these needs editing by hand: the panel and the command line change them.

@@ -233,3 +233,20 @@ def test_the_commands_say_where_the_settings_go_and_never_print_the_token(monkey
     assert cli.main(["notify-chats"]) == 0
     printed = capsys.readouterr().out
     assert json.loads(printed)["chats"] == [{"chat_id": "5550001", "kind": "private", "first_name": "R"}] and TOKEN not in printed
+
+
+def test_the_panel_can_send_one_test_message_and_says_whether_notices_are_set_up(tmp_path, acceptance_folder, monkeypatch):
+    from trading_system.ui import act, snapshot
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        assert snapshot(runtime)["notices_configured"] is False
+        assert act(runtime, "notify-test", {}) == {"status": "REJECTED", "reason": "NOTIFY_NOT_CONFIGURED"}
+        configure(acceptance_folder)
+        sent = []
+        monkeypatch.setattr(notify, "_post", lambda token, method, body, timeout=10: sent.append((method, body)) or {"ok": True})
+        shown = snapshot(runtime)
+        assert shown["notices_configured"] is True and TOKEN not in json.dumps(shown, default=str)
+        assert act(runtime, "notify-test", {}) == {"status": "NOTIFY_TEST_SENT"}
+        assert sent[0][0] == "sendMessage" and sent[0][1]["chat_id"] == CHAT and "测试消息" in sent[0][1]["text"]
+        monkeypatch.setattr(notify, "_post", lambda *a, **k: (_ for _ in ()).throw(NotifyError("NOTIFY_UNREACHABLE")))
+        assert act(runtime, "notify-test", {}) == {"status": "REJECTED", "reason": "NOTIFY_UNREACHABLE"}
+        assert broker.writes() == []

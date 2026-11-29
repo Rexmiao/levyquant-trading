@@ -4,6 +4,8 @@
 
 **[Try the order desk demo in your browser](https://trading.levyquant.ai/)**: the system's own order checks and stop logic, with synthetic prices and no broker.
 
+**[Quick start](docs/QUICKSTART.md)**: everyday use on one page, with two files to double-click.
+
 A local trading back end for US stocks that runs on your own computer and connects to a moomoo **paper** (simulated) account. It captures 5-minute bars, produces signals, applies risk limits, sends orders, and reconciles every order against the broker.
 
 It is built to be followed: the code, the specification and the validation record are public so that you can set up the same system with your own paper account. Your account, ledger, market data and credentials never leave your machine.
@@ -275,7 +277,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1367 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1371 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.
