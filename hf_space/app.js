@@ -46,7 +46,10 @@ const ZH = {
   "verdict.generic": "订单校验拒绝了这张票据。",
   "verdict.mode": "只提醒方式下，这张票据只会被记录。半自动方式下要等你确认。全自动方式下提交即确认。",
   "verdict.id": "订单内容的指纹",
-  "walk.title": "3 · 看止损怎么工作",
+  "walk.title": "4 · 看止损怎么工作",
+  "mirror.title": "3 · 同一张票据在终端里", "mirror.lead": "在你自己的电脑上，不用填表单，输入的就是这一行。它随上面的票据实时变化，下面是这条命令打印出来的内容。",
+  "mirror.run": "在下面的终端里运行它", "mirror.wait": "订单逻辑加载完成后，这里显示命令的输出。",
+  "mirror.note": "运行之前不会记录任何东西。命令行比表单多知道两件事：这个标签页里已经记录的票据，以及策略管理的代码（默认是 NVDA）不接受买入票据。市价单目前还不是这条命令的选项。",
   "walk.lead": "止损并不挂在券商那里。程序大约每 5 秒看一次报价，然后做决定。选一种行情：",
   "sc.rally": "先涨后回落", "sc.slide": "缓慢下跌", "sc.gap": "跳空越过止损", "sc.stale": "报价中断",
   "walk.start": "起始价格", "walk.replay": "重放", "walk.log": "每一步的决定",
@@ -129,6 +132,7 @@ const EN_EXTRA = {
   "term.help": "Commands:\n  ticket --symbol AMD --side BUY --quantity 100 --type LIMIT --limit-price 99.50 --max-notional 12000\n      Record a ticket. Nothing is sent.\n  tickets                    List tickets\n  ticket-confirm <ticket_id>  Confirm a ticket\n  ticket-cancel <ticket_id>   Withdraw a ticket that has not been sent\n  status                     Show the state\n  clear                      Clear the screen\nOrder types: LIMIT, STOP, STOP_LIMIT, TRAILING_STOP, TRAILING_STOP_LIMIT.\nStops take --stop-price; trailing stops take --trail-type AMOUNT|PERCENT and --trail-value.\nThe up arrow recalls earlier commands.",
   "term.local": "{command} is a real command, but it needs your own computer, the broker's official tool and your paper account, so it cannot run in a browser. See the set-up guide below.",
   "term.unknown": "There is no command {command}. Type help for the commands.",
+  "mirror.wait": "The command's output appears here once the order logic has loaded.",
   "term.loading": "Loading the order logic (about 10 MB, once). This command runs as soon as it is there…",
   "term.fill.confirm": "Fill in: confirm this ticket", "term.fill.withdraw": "Fill in: withdraw this ticket",
   "prov": "The demo loaded copies of these repository files, taken when this page was built (they may lag behind the main branch):",
@@ -278,6 +282,7 @@ function call(name, payload) {
 function refresh(animate = true) {
   if (animate instanceof Event) animate = true;
   showFieldsFor($('#ticket [name="order_type"]').value);
+  if (typeof showMirror === "function") showMirror();      // terminal.js: the same ticket as a command line
   if (!engine) return;
   const { ticket, limits, working_buy_orders } = formValues();
   const body = $("#verdict-body");

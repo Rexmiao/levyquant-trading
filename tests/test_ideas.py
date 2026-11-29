@@ -191,3 +191,13 @@ def test_the_phone_notice_for_an_idea_is_silent_and_says_it_is_not_an_order():
                                                    "valid_until": "2024-03-25"})
     text = json.dumps(message, ensure_ascii=False)
     assert "NVDA" in text and "不是订单" in text
+
+
+def test_the_panel_links_to_the_research_site_and_reads_nothing_from_it():
+    page = (ui.STATIC / "index.html").read_text(encoding="utf-8")
+    script = (ui.STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'href="https://research.levyquant.ai/" target="_blank" rel="noopener noreferrer"' in page
+    assert 'RESEARCH_SITE + "?q=" + encodeURIComponent(idea.symbol)' in script
+    # A link the person follows, never a request the panel makes: every call the page makes goes to its own server.
+    assert "fetch(RESEARCH" not in script and "research.levyquant.ai" not in Path(ui.__file__).read_text(encoding="utf-8")
+    assert "research.levyquant.ai" not in Path(ideas.__file__).read_text(encoding="utf-8")

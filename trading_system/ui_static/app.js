@@ -38,6 +38,7 @@ const ZH = {
   "nav.ideas": "想法", "idea.title": "研究想法", "idea.note": "别处做的研究留下的记录。想法永远不是订单：想据此行动，就记录一张票据，它照常经过所有检查。",
   "idea.symbol": "代码", "idea.direction": "看法", "idea.thesis": "理由", "idea.source": "来源", "idea.until": "有效期到", "idea.state": "状态",
   "idea.none": "还没有记录任何想法。", "idea.add": "记录一条想法", "idea.addbutton": "记录这条想法", "idea.reference": "依据的报告或文件（可不填）",
+  "idea.site": "打开研究站", "idea.sitenote": "在新标签页打开。面板不从那里读取任何东西：在那里看到的内容只是备注，除非你自己记录一张票据。", "idea.lookup": "查研究",
   "idea.LONG": "看多", "idea.EXIT": "退出", "idea.WATCH": "关注", "idea.use": "用它开一张票据", "idea.taken": "已采纳", "idea.dismiss": "搁置",
   "idea.s.NEW": "待定", "idea.s.TAKEN": "已采纳", "idea.s.DISMISSED": "已搁置", "idea.s.EXPIRED": "已过期", "idea.saved": "已保存。",
   "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
@@ -86,6 +87,7 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "idea.lookup": "research",
   "idea.LONG": "Long", "idea.EXIT": "Exit", "idea.WATCH": "Watch", "idea.use": "Use for a ticket", "idea.taken": "Taken up", "idea.dismiss": "Set aside",
   "idea.s.NEW": "open", "idea.s.TAKEN": "taken up", "idea.s.DISMISSED": "set aside", "idea.s.EXPIRED": "expired", "idea.saved": "Saved.",
   "alerts.testsent": "Sent. Look at your phone.", "alerts.testfailed": "Not sent: ",
@@ -363,6 +365,7 @@ function render() {
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
+const RESEARCH_SITE = "https://research.levyquant.ai/";
 function renderIdeas(ideas) {
   $("#idea-empty").hidden = ideas.length > 0;
   $("#idea-rows").replaceChildren(...ideas.map((idea) => {
@@ -371,7 +374,10 @@ function renderIdeas(ideas) {
       idea.direction === "WATCH" ? "" : button(t("idea.use"), "", () => useIdea(idea)),
       button(t("idea.taken"), "", () => ideaAction("idea-take", { id: idea.idea_id })),
       button(t("idea.dismiss"), "ghost", () => ideaAction("idea-dismiss", { id: idea.idea_id })));
-    return el("tr", open ? null : { class: "done" }, el("th", { scope: "row", class: "mono nowrap" }, idea.symbol),
+    // A link out to the research site's search for this symbol. Reading only: nothing comes back into the panel.
+    const research = el("a", { href: RESEARCH_SITE + "?q=" + encodeURIComponent(idea.symbol), target: "_blank", rel: "noopener noreferrer",
+                               class: "fine", title: t("idea.lookup") }, t("idea.lookup"));
+    return el("tr", open ? null : { class: "done" }, el("th", { scope: "row", class: "mono nowrap" }, idea.symbol, el("div", null, research)),
       el("td", { class: "nowrap" }, t("idea." + idea.direction) + (idea.confidence ? " · " + idea.confidence : "")),
       el("td", null, idea.thesis, idea.reference ? el("div", { class: "fine" }, idea.reference) : ""),
       el("td", { class: "mono nowrap" }, idea.source), el("td", { class: "mono nowrap" }, idea.valid_until),

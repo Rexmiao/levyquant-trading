@@ -175,20 +175,37 @@ class DemoDesk:
     def _working_buys(self):
         return sum(1 for ticket in self.tickets.values() if ticket["status"] in ("PENDING_SEND", "ARMED") and ticket["spec"].side == "BUY")
 
-    def submit(self, fields, limits):
+    def _checked(self, fields, limits, number, already_working=0):
+        """The ticket the command would record as number ``number``, or the refusal it would print."""
         try:
             policy = _policy(limits)
-            self.count += 1
-            created = (START + timedelta(seconds=self.count)).isoformat().replace("+00:00", "Z")
+            if type(already_working) is not int or already_working < 0:
+                raise OrderError("INVALID_WORKING_ORDER_COUNT")
+            created = (START + timedelta(seconds=number)).isoformat().replace("+00:00", "Z")
             digest = hashlib.sha256(json.dumps([fields, created], sort_keys=True, default=str).encode()).hexdigest()
-            spec = _ticket(fields, policy, self._working_buys(), client_id="T" + digest[:40], strategy_symbols=STRATEGY_SYMBOLS)
+            spec = _ticket(fields, policy, self._working_buys() + already_working, client_id="T" + digest[:40],
+                           strategy_symbols=STRATEGY_SYMBOLS)
         except OrderError as error:
-            return {"status": "REJECTED", "reason": error.code}
+            return None, {"status": "REJECTED", "reason": error.code}
         except (TypeError, ValueError, KeyError):
-            return {"status": "REJECTED", "reason": "INVALID_TICKET_FIELDS"}
-        self.tickets[spec.client_id] = {"spec": spec, "status": "AWAITING_CONFIRMATION", "created_at": created,
-                                        "reason": "recorded; confirm it to make it active"}
-        return self._public(self.tickets[spec.client_id])
+            return None, {"status": "REJECTED", "reason": "INVALID_TICKET_FIELDS"}
+        return {"spec": spec, "status": "AWAITING_CONFIRMATION", "created_at": created, "reason": "recorded; confirm it to make it active"}, None
+
+    def submit(self, fields, limits):
+        self.count += 1
+        ticket, refusal = self._checked(fields, limits, self.count)
+        if ticket is None:
+            return refusal
+        self.tickets[ticket["spec"].client_id] = ticket
+        return self._public(ticket)
+
+    def preview(self, fields, limits, already_working=0):
+        """What `ticket` would print if it were run now. Records nothing, so it can follow the form as it is edited.
+
+        ``already_working`` is the form's what-if number of buy orders working elsewhere.
+        """
+        ticket, refusal = self._checked(fields, limits, self.count + 1, already_working)
+        return refusal if ticket is None else self._public(ticket)
 
     def _find(self, ticket_id):
         ticket = self.tickets.get(ticket_id) if isinstance(ticket_id, str) else None
@@ -231,13 +248,15 @@ DESK = DemoDesk()
 
 
 def desk(payload):
-    """One terminal command for the page: ticket, ticket-confirm, ticket-cancel, tickets or reset."""
+    """One terminal command for the page: ticket, ticket-preview, ticket-confirm, ticket-cancel, tickets or reset."""
     global DESK
     try:
         request = json.loads(payload)
         action = request.get("action")
         if action == "ticket":
             result = DESK.submit(request.get("ticket"), request["limits"])
+        elif action == "ticket-preview":
+            result = DESK.preview(request.get("ticket"), request["limits"], request.get("working_buy_orders", 0))
         elif action == "ticket-confirm":
             result = DESK.confirm(request.get("id"), request["limits"])
         elif action == "ticket-cancel":

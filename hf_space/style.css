@@ -148,3 +148,9 @@ footer p { margin: 4px 0; }
 #term-form .prompt { flex-direction: row; font: 13px var(--mono); color: var(--accent); white-space: nowrap; }
 #term-form input { flex: 1; }
 @media (max-width: 820px) { #term-form { flex-wrap: wrap; } #term-form input { flex-basis: 100%; order: 2; } #term-form button { order: 3; } }
+
+/* The ticket as a command line, under the form and its answer. */
+#mirror { margin: 16px 0 0; }
+#mirror .screen { height: auto; min-height: 96px; max-height: 320px; }
+.mirror-actions { margin: 10px 0 0; }
+.screen .said { white-space: pre-line; }

@@ -120,6 +120,40 @@ function run(line) {
   print(shown, answer, hints);
 }
 
+/* The ticket form above, written as the command a person types, with what that command prints.
+   The answer comes from the same checks as the terminal's `ticket`, asked not to record anything. */
+const FLAG_ORDER = ["--symbol", "--side", "--quantity", "--type", "--limit-price", "--stop-price", "--trail-type", "--trail-value", "--limit-offset", "--max-notional"];
+function ticketCommand(ticket) {
+  const parts = ["ticket"];
+  for (const flag of FLAG_ORDER) {
+    const value = ticket[TICKET_FLAGS[flag]];
+    if (value === undefined) continue;
+    const text = String(value).replace(/["']/g, "");
+    parts.push(flag, text === "" || /\s/.test(text) ? '"' + text + '"' : text);
+  }
+  return parts.join(" ");
+}
+function showMirror() {
+  const { ticket, limits, working_buy_orders } = formValues();
+  const command = ticketCommand(ticket);
+  let body;
+  if (!engine) {
+    body = el("div", { class: "said" }, t("mirror.wait"));
+  } else {
+    const parsed = parseTicket(words(command).slice(1));
+    if (parsed.error) {
+      body = el("pre", null, usage(parsed.error));
+    } else {
+      let answer;
+      try { answer = JSON.parse(engine.desk(JSON.stringify({ action: "ticket-preview", ticket: parsed.ticket, limits, working_buy_orders }))); }
+      catch (error) { answer = { status: "FAILED", error_type: "Error", reason: "The demo could not run this command." }; }
+      body = el("pre", null, JSON.stringify(answer, null, 2));
+    }
+  }
+  $("#mirror-screen").replaceChildren(el("div", { class: "line" }, "PS> trading-system " + command), body);
+  $("#mirror-run").dataset.command = command;
+}
+
 function startTerminal() {
   const input = $("#term-input");
   $("#term-form").addEventListener("submit", (event) => {
@@ -142,6 +176,14 @@ function startTerminal() {
   }
   // A command typed while the order logic was still loading runs once it is there.
   window.onEngineReady = () => { if (waiting) { const line = waiting; waiting = null; run(line); } };
+  $("#mirror-run").addEventListener("click", () => {
+    const line = $("#mirror-run").dataset.command;
+    if (!line) return;
+    history.push(line); historyAt = history.length;
+    run(line);
+    $("#terminal").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  });
   print("help", t("term.help"));
+  showMirror();
 }
 startTerminal();

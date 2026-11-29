@@ -231,3 +231,29 @@ def test_the_demo_terminal_command_entry_point():
     assert run(action="ticket", ticket="x")["status"] == "REJECTED" and run(action="sell-everything")["status"] == "FAILED"
     assert json.loads(engine.desk("not json"))["status"] == "REJECTED"
     assert len(run(action="tickets")["tickets"]) == 1 and run(action="reset") == {"status": "OK"} and run(action="tickets")["tickets"] == []
+
+
+def test_the_preview_prints_what_the_ticket_command_would_and_records_nothing():
+    limits = {"max_quantity_per_order": 5, "max_notional_per_order": "2000", "max_working_orders": 1}
+    buy = {"symbol": "AMD", "side": "BUY", "quantity": 2, "order_type": "LIMIT", "limit_price": "99.50", "max_notional": "500"}
+    run = lambda **request: json.loads(engine.desk(json.dumps({"limits": limits, **request})))
+    assert run(action="reset") == {"status": "OK"}
+    shown = run(action="ticket-preview", ticket=buy)
+    assert shown["status"] == "AWAITING_CONFIRMATION" and run(action="ticket-preview", ticket=buy) == shown      # asking twice changes nothing
+    assert run(action="tickets") == {"status": "OK", "tickets": []}
+    assert run(action="ticket", ticket=buy) == shown                              # the command then prints exactly what was shown
+    assert run(action="ticket-preview", ticket=buy)["ticket_id"] != shown["ticket_id"]
+    for fields, reason in (({**buy, "symbol": "NVDA"}, "SYMBOL_IS_MANAGED_BY_THE_STRATEGY"), ({**buy, "quantity": 9, "max_notional": "1500"}, "QUANTITY_EXCEEDS_POLICY"),
+                           ({**buy, "leverage": 2}, "UNKNOWN_TICKET_FIELD"), ("x", "UNKNOWN_TICKET_FIELD")):
+        assert run(action="ticket-preview", ticket=fields) == {"status": "REJECTED", "reason": reason}
+    # The form's what-if number of buy orders working elsewhere counts on top of this tab's own.
+    assert run(action="ticket-preview", ticket=buy, working_buy_orders=1) == {"status": "REJECTED", "reason": "TOO_MANY_WORKING_ORDERS"}
+    assert run(action="ticket-preview", ticket=buy, working_buy_orders=-1) == {"status": "REJECTED", "reason": "INVALID_WORKING_ORDER_COUNT"}
+    assert len(run(action="tickets")["tickets"]) == 1
+
+
+def test_the_ticket_demo_shows_its_command_line_beside_the_form():
+    assert PAGE.index('id="verdict"') < PAGE.index('id="mirror"') < PAGE.index('id="walk"') < PAGE.index('id="terminal"')
+    terminal = (ROOT / "hf_space" / "terminal.js").read_text(encoding="utf-8")
+    body = terminal[terminal.index("function showMirror"):terminal.index("function startTerminal")]
+    assert '"ticket-preview"' in body and 'action: "ticket"' not in body         # following the form never records a ticket

@@ -104,8 +104,16 @@
     </div>
   </div>
 
+  <div class="panel terminal" id="mirror">
+    <h3 data-i18n="mirror.title">3 · The same ticket in a terminal</h3>
+    <p class="muted" data-i18n="mirror.lead">On your own computer you type this line instead of filling in the form. It follows the ticket above as you change it, and below it is what the command prints.</p>
+    <div class="screen" id="mirror-screen" tabindex="0" aria-live="off" aria-label="Terminal output" data-i18n-label="aria.screen"></div>
+    <p class="mirror-actions"><button type="button" id="mirror-run" class="ghost" data-i18n="mirror.run">Run it in the terminal below</button></p>
+    <p class="fine" data-i18n="mirror.note">Nothing is recorded until you run it. The command line knows two things the form does not: the tickets already recorded in this tab, and that a buy ticket for a symbol the strategy manages (NVDA by default) is refused. A market order is not a choice of this command yet.</p>
+  </div>
+
   <div class="panel" id="walk" hidden>
-    <h3 data-i18n="walk.title">3 · Watch the stop work</h3>
+    <h3 data-i18n="walk.title">4 · Watch the stop work</h3>
     <p class="muted" data-i18n="walk.lead">A stop does not rest at the broker. The program looks at a quote about every 5 seconds and decides. Pick what the market does:</p>
     <div class="scenarios" role="group" aria-label="Price scenarios" data-i18n-label="aria.scenarios">
       <button type="button" data-scenario="rally" aria-pressed="true" data-i18n="sc.rally">Rally, then pullback</button>
