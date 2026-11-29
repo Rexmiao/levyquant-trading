@@ -131,7 +131,7 @@ Four public services are read without an account or a key: stock and index perpe
 & $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-snapshot --every 300
 ```
 
-What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
+What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. While the US market is closed, each snapshot also compares every reading with its own price at the last US close and raises an alert when a move, or the disagreement between two sources, passes your thresholds in `external\alerts.json` (starting values: 1% for the two index perpetuals, 3% for stock perpetuals, 1 point between sources; these are placeholders, not the result of a study). An alert is written to `external\alerts\` and, if notices are set up, rings your phone. It is a reminder, not a signal. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
 
 ### Notices on your phone (optional)
 
@@ -263,7 +263,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1278 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1287 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

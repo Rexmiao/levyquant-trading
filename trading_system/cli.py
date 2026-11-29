@@ -215,9 +215,9 @@ def main(argv=None):
                     value = external_store.download_history(folder, source=args.source, identifier=args.external_id,
                                                             interval=args.interval, days=args.days)
                 elif args.every is not None:
-                    value = external_store.collect(folder, every=args.every)
+                    value = external_store.collect(folder, every=args.every, send=external_store._telegram())
                 else:
-                    value = external_store.snapshot(folder)
+                    value = external_store.snapshot(folder, send=external_store._telegram())
         except Exception as error:
             value = {"status": "FAILED", "error_type": type(error).__name__, "code": getattr(error, "code", None),
                      "reason": str(error)[:200], "orders_submitted": False}

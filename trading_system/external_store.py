@@ -78,7 +78,28 @@ def load_watchlist(runtime_dir):
     return items
 
 
-def snapshot(runtime_dir, *, markets=None):
+def _alerts(runtime_dir, readings, markets, send):
+    """The alert check must never cost a snapshot: whatever goes wrong in it is reported, not raised."""
+    from . import external_alerts
+    try:
+        return external_alerts.check(runtime_dir, readings, markets=markets, send=send)
+    except ExternalDataError as error:
+        return {"status": "ALERT_CHECK_FAILED", "code": error.code, "alerts": []}
+    except Exception as error:
+        return {"status": "ALERT_CHECK_FAILED", "code": type(error).__name__, "alerts": []}
+
+
+def _telegram():
+    """A sender to the user's phone, or None when notices are not set up or their settings cannot be read."""
+    from . import notify
+    try:
+        settings = notify.load_settings()
+    except notify.NotifyError:
+        return None
+    return None if settings is None else (lambda text: notify.send(settings, text, urgent=True))
+
+
+def snapshot(runtime_dir, *, markets=None, send=None):
     """Read every item of the watchlist once and append the readings to today's file."""
     markets = markets or ExternalMarkets()
     items = load_watchlist(runtime_dir)
@@ -108,7 +129,9 @@ def snapshot(runtime_dir, *, markets=None):
         for line in lines:
             handle.write(json.dumps(line, sort_keys=True, allow_nan=False) + "\n")
     good = [line for line in lines if "failed" not in line]
+    alerts = _alerts(runtime_dir, good, markets, send)
     return {"status": "EXTERNAL_SNAPSHOT_SAVED" if good or not items else "EXTERNAL_SNAPSHOT_FAILED", "observed_at": _plain(started),
+            "alerts": alerts,
             "read": len(good), "failed": failed, "requests": markets.requests, "saved_to": str(path),
             "readings": [{key: line.get(key) for key in ("source", "id", "price", "bid", "ask", "funding_rate", "open_interest",
                                                          "volume_24h_usd", "question") if line.get(key) is not None} for line in good],
@@ -116,16 +139,17 @@ def snapshot(runtime_dir, *, markets=None):
             "note": "Readings of other markets, not prices of the stocks themselves. Not a trading rule."}
 
 
-def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None):
+def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send=None):
     """Take a snapshot every ``every`` seconds until interrupted (or for ``rounds`` rounds)."""
     if type(every) is not int or not MIN_SECONDS_BETWEEN_SNAPSHOTS <= every <= 86400:
         raise ExternalDataError("INVALID_COLLECT_INTERVAL")
     markets, sleeper, done, last = markets or ExternalMarkets(), sleeper or time.sleep, 0, None
     try:
         while rounds is None or done < rounds:
-            last = snapshot(runtime_dir, markets=markets)
+            last = snapshot(runtime_dir, markets=markets, send=send)
             done += 1
-            print(json.dumps({"round": done, "observed_at": last["observed_at"], "read": last["read"], "failed": len(last["failed"])}), flush=True)
+            print(json.dumps({"round": done, "observed_at": last["observed_at"], "read": last["read"], "failed": len(last["failed"]),
+                              "alerts": len(last["alerts"]["alerts"]), "alert_check": last["alerts"]["status"]}), flush=True)
             if rounds is None or done < rounds:
                 sleeper(every)
     except KeyboardInterrupt:
