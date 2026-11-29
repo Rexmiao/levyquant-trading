@@ -147,6 +147,14 @@ def message_for(kind, payload):
         return True, "⚠️ 收盘前的撤单作业出错，系统的挂单可能没有撤掉，请在 App 中核对。"
     if kind == "CLOSE_OF_DAY_PENDING":
         return True, f"⚠️ 收盘前仍有 {_clip(payload.get('unconfirmed'), 6)} 张本系统的订单没有确认结束，请在 App 中核对。"
+    if kind == "TICKET_STATUS" and status == "NOT_ARMED":
+        if "NOT protected" in reason:
+            return True, "⚠️ 买入只成交了一部分就结束了，配套的止损和目标价没有启动：这些股票现在没有在保护（没有止损），请查看面板。"
+        return False, "📭 买入没有成交，配套的止损和目标价票据没有启动。没有因此产生持仓。"
+    if kind == "TRIGGER_UNPROTECTED" and payload.get("action") == "PARTIAL_FILL":
+        return None                                    # said once, by the ticket's own NOT_ARMED notice
+    if kind == "EXIT_ARMED_AFTER_FILL":
+        return False, "🛡 买入已全部成交，配套的止损（和目标价，如果设了）现在开始盯盘。它由本机盯着，当天收盘后失效。"
     if kind in ("TRIGGER_UNPROTECTED", "TRIGGER_CHILD_NOT_SENT") or (kind == "TICKET_STATUS" and status in ("TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID", "NOT_ARMED")):
         return True, "⚠️ 有一张止损单目前没有在保护持仓" + (f"（{reason}）" if reason else "") + "，请查看面板。"
     if kind == "TRIGGER_FIRED":

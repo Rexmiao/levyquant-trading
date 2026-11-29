@@ -226,3 +226,31 @@ def test_the_pair_is_one_ticket_with_one_child_and_adds_no_way_to_send(tmp_path)
         row = runtime.desk._row(ticket["ticket_id"])
         assert row["child_id"] and runtime.db.execute("SELECT COUNT(*) FROM intents WHERE id=?", (row["child_id"],)).fetchone()[0] == 1
         assert json.loads(row["trigger_state"])["fired_by"] == "TARGET"
+
+def test_a_buy_cannot_be_confirmed_before_its_exit(tmp_path):
+    with system(tmp_path, policy=limits()) as (runtime, adapter, broker, session, clock):
+        runtime.quote_provider = Quotes(clock)
+        recorded = runtime.desk.submit_with_exit(BUY, stop_price="95", target_price="105")
+        entry, leaving = recorded["entry"], recorded["exit"]
+        refused = runtime.desk.confirm(entry["ticket_id"])
+        assert refused["status"] == "AWAITING_CONFIRMATION" and leaving["ticket_id"][:10] in refused["confirmation"]
+        assert "confirm that one first, or withdraw it" in refused["confirmation"]
+        assert tick(runtime, clock)["limit_orders_sent"] == 0 and broker.writes() == []
+        runtime.desk.confirm(leaving["ticket_id"])
+        assert runtime.desk.confirm(entry["ticket_id"])["status"] == "PENDING_SEND"
+
+
+def test_a_buy_can_be_confirmed_alone_once_its_exit_is_withdrawn(tmp_path):
+    with system(tmp_path, policy=limits()) as (runtime, adapter, broker, session, clock):
+        runtime.quote_provider = Quotes(clock)
+        recorded = runtime.desk.submit_with_exit(BUY, stop_price="95")
+        assert runtime.desk.cancel(recorded["exit"]["ticket_id"])["status"] == "CANCELLED"
+        assert runtime.desk.confirm(recorded["entry"]["ticket_id"])["status"] == "PENDING_SEND"
+
+
+def test_the_phone_is_told_plainly_what_happened_to_a_waiting_exit():
+    calm = notify.message_for("TICKET_STATUS", {"status": "NOT_ARMED", "reason": "its buy ended with 0 of 2 shares filled: this exit never started"})
+    assert calm[0] is False and "没有成交" in calm[1] and "没有在保护" not in calm[1]
+    assert notify.message_for("TRIGGER_UNPROTECTED", {"ticket_id": "T1", "action": "PARTIAL_FILL"}) is None
+    armed = notify.message_for("EXIT_ARMED_AFTER_FILL", {"ticket_id": "T1", "after_ticket": "T0"})
+    assert armed[0] is False and "开始盯盘" in armed[1]

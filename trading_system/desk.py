@@ -234,6 +234,11 @@ class OrderDesk:
             with self.rt._transaction():
                 self._set(ticket_id, *invalid)
             return {**self._public(self._row(ticket_id)), "confirmation": "REJECTED: " + invalid[1]}
+        # A buy whose exit is still unconfirmed could be filled with nothing watching it. The exit goes first.
+        for leaving in self.rt.db.execute("SELECT * FROM tickets WHERE after_ticket=? AND status='AWAITING_CONFIRMATION'", (ticket_id,)).fetchall():
+            if not self._invalid(dict(leaving), now):
+                return {**self._public(row), "confirmation": f"REJECTED: its exit ticket {leaving['id'][:10]} is not confirmed yet: "
+                                                             "confirm that one first, or withdraw it"}
         if self.rt.config.policy is None or self.rt.policy()["mode"] == "ALERT_ONLY":
             return {**self._public(row), "confirmation": "REJECTED: alert-only mode (or no limits file): tickets cannot be confirmed"}
         try:

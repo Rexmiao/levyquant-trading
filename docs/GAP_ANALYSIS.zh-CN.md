@@ -26,7 +26,7 @@ Alpha Trading Lab 是作者另一个独立的研究项目。本项目只读参�
 - 下单门槛：不再是源码常量，而是一份本机验收记录。命令 `paper-accept` 在全部检查通过、并确认测试单已撤销后写入该记录，Windows 下为 `%LOCALAPPDATA%\TradingSystem\paper-acceptance.json`。刚克隆的仓库默认关闭，每个使用者都要对自己的模拟账户运行一次 `paper-accept`。
 - 作者本机：`paper-accept` 于 2026-11-28 通过一次（15 项检查），那时还没有验收记录这一机制；改为记录文件之后尚未重跑。
 - 策略限额（`--policy` 文件）、订单票据以及合成止损／移动止损（`trading_system/desk.py`）已实现并接入运行时，目前只做过离线验证。
-- 当前离线测试：1481 项通过。
+- 当前离线测试：1484 项通过。
 - 发布：源码、测试和文档公开；冻结的参考规格原文不随仓库发布，来源记录 [REFERENCE_BASELINE.json](REFERENCE_BASELINE.json) 随仓库发布。
 
 真实验收的前置顺序是：官方零实盘授权契约及实际 grant → US paper 身份 → 只读账户对账 → 新鲜行情与 DAY/RTH／退出政策 → 一股模拟委托、撤单终态和累计成交 → 重启／断线恢复。代码测试不能消除前置条件。
