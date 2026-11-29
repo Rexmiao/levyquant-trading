@@ -61,12 +61,17 @@
         <h2 data-i18n="new.title">New ticket</h2>
         <form id="ticket" autocomplete="off">
           <div class="grid">
+            <label class="wide"><span data-i18n="f.instrument">Instrument</span>
+              <select name="instrument_type">
+                <option value="EQUITY" data-i18n="inst.EQUITY">Stock</option>
+                <option value="OPTION" data-i18n="inst.OPTION">Option (limit order: buy to open, or sell to close)</option>
+              </select></label>
             <label><span data-i18n="f.side">Side</span>
               <select name="side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
-            <label><span data-i18n="f.quantity">Shares</span>
+            <label><span id="quantity-label" data-i18n="f.quantity">Shares</span>
               <input name="quantity" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
-            <label><span data-i18n="f.symbol">Symbol</span>
-              <input name="symbol" type="text" maxlength="12" spellcheck="false"></label>
+            <label><span id="symbol-label" data-i18n="f.symbol">Symbol</span>
+              <input name="symbol" type="text" maxlength="24" spellcheck="false"></label>
             <label class="wide"><span data-i18n="f.type">Order type</span>
               <select name="order_type">
                 <option value="LIMIT" data-i18n="type.LIMIT">Limit</option>
@@ -75,7 +80,7 @@
                 <option value="TRAILING_STOP" data-i18n="type.TRAILING_STOP">Trailing stop</option>
                 <option value="TRAILING_STOP_LIMIT" data-i18n="type.TRAILING_STOP_LIMIT">Trailing stop-limit</option>
               </select></label>
-            <label data-for="LIMIT STOP_LIMIT"><span data-i18n="f.limit">Limit price (USD)</span>
+            <label data-for="LIMIT STOP_LIMIT"><span id="limit-label" data-i18n="f.limit">Limit price (USD)</span>
               <input name="limit_price" type="text" inputmode="decimal"></label>
             <label data-for="STOP STOP_LIMIT"><span data-i18n="f.stop">Stop price (USD)</span>
               <input name="stop_price" type="text" inputmode="decimal"></label>
@@ -88,6 +93,7 @@
             <label><span data-i18n="f.cap">Most it may cost (USD)</span>
               <input name="max_notional" type="text" inputmode="decimal"></label>
           </div>
+          <p class="fine" id="option-note" hidden data-i18n="new.option">An option ticket needs the options part of your limits file. BUY opens a position, SELL closes contracts this system bought. Example contract: SPY261218C730000.</p>
           <p class="actions"><button type="submit" class="go" data-i18n="new.record">Record the ticket</button></p>
           <p class="fine" id="new-note" data-i18n="new.note">Recording sends nothing. The ticket then waits in the list on the left for your confirmation.</p>
         </form>
@@ -104,24 +110,6 @@
         <div id="book-body"></div>
       </section>
 
-      <section class="panel" id="external">
-        <h2 data-i18n="ext.title">Other markets</h2>
-        <div id="external-body"></div>
-        <form id="alert-form" autocomplete="off" hidden>
-          <h3 data-i18n="alerts.title">Alert settings</h3>
-          <div id="alert-groups"></div>
-          <label class="row"><span data-i18n="alerts.when">Alerts apply</span>
-            <select id="alert-when">
-              <option value="weekend_windows" data-i18n="alerts.weekend">Weekends and holidays only</option>
-              <option value="whenever_closed" data-i18n="alerts.always">Whenever the US market is closed</option>
-            </select></label>
-          <label class="row"><input type="checkbox" id="alert-enabled"> <span data-i18n="alerts.enabled">Alerts are on</span></label>
-          <button type="submit" data-i18n="alerts.save">Save alert settings</button>
-          <span id="alert-answer" class="fine" aria-live="polite"></span>
-          <p class="fine" data-i18n="alerts.note">Takes effect at the next snapshot. These are reminders about other markets; they place no order. The starting values come from a study of 29 weekends and are yours to change.</p>
-        </form>
-      </section>
-
       <section class="panel" id="report">
         <h2 data-i18n="report.title">Daily report</h2>
         <div id="report-body"></div>
@@ -133,6 +121,57 @@
       </section>
     </div>
   </div>
+
+  <section class="panel" id="external">
+    <h2 data-i18n="ext.title">Other markets</h2>
+    <p class="fine" data-i18n="ext.note">Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.</p>
+
+    <h3 data-i18n="grp.title">Groups: several venues read as one</h3>
+    <form id="alert-form" autocomplete="off" hidden>
+      <div class="scroll"><table>
+        <thead><tr><th data-i18n="grp.name">Group</th><th data-i18n="grp.move">Since the last US close</th><th data-i18n="grp.venues">Venues</th>
+          <th data-i18n="grp.threshold">Alert at ± %</th><th data-i18n="grp.state">At this threshold</th><th></th></tr></thead>
+        <tbody id="alert-groups"></tbody></table></div>
+      <div class="controls">
+        <label><span data-i18n="alerts.when">Alerts apply</span>
+          <select id="alert-when">
+            <option value="weekend_windows" data-i18n="alerts.weekend">Weekends and holidays only</option>
+            <option value="whenever_closed" data-i18n="alerts.always">Whenever the US market is closed</option>
+          </select></label>
+        <label class="check"><input type="checkbox" id="alert-enabled"> <span data-i18n="alerts.enabled">Alerts are on</span></label>
+        <button type="submit" class="go" data-i18n="alerts.save">Save alert settings</button>
+        <span id="alert-answer" class="fine" aria-live="polite"></span>
+      </div>
+    </form>
+    <p class="empty" id="alert-error" hidden></p>
+    <details>
+      <summary data-i18n="grp.add">Add a group</summary>
+      <form id="group-form" class="controls" autocomplete="off">
+        <label><span data-i18n="grp.newname">Name</span><input name="name" type="text" maxlength="20" placeholder="TSLA" spellcheck="false"></label>
+        <label><span data-i18n="grp.kind">Kind</span>
+          <select name="kind"><option value="stock" data-i18n="grp.stock">Stock</option><option value="index" data-i18n="grp.index">Index</option></select></label>
+        <label><span data-i18n="grp.threshold">Alert at ± %</span><input name="move_percent" type="number" min="0.05" max="50" step="0.05" value="3"></label>
+        <label class="grow"><span data-i18n="grp.members">Codes on each venue, separated by spaces</span>
+          <input name="members" type="text" placeholder="xyz:TSLA TSLA-USDT-SWAP PF_TSLAXUSD TSLABUSDT" spellcheck="false"></label>
+        <button type="submit" data-i18n="grp.addbutton">Add the group</button>
+      </form>
+    </details>
+
+    <h3 data-i18n="ven.title">Each venue</h3>
+    <div class="scroll"><table>
+      <thead><tr><th data-i18n="ven.code">Code</th><th data-i18n="ven.venue">Venue</th><th data-i18n="ven.price">Price</th>
+        <th data-i18n="ven.volume">24h volume (USD)</th><th data-i18n="ven.funding">Funding</th><th data-i18n="ven.trade">Last trade</th>
+        <th data-i18n="ven.read">Read</th><th></th></tr></thead>
+      <tbody id="venue-rows"></tbody></table></div>
+    <p class="empty" id="venue-empty" hidden data-i18n="ext.none">No saved readings yet. Run ext-snapshot --every 300 to start recording.</p>
+    <form id="watch-form" class="controls" autocomplete="off">
+      <label><span data-i18n="ven.addsource">Venue</span>
+        <select name="source"><option value="" data-i18n="ven.auto">from the code</option><option value="polymarket">polymarket</option><option value="kalshi">kalshi</option></select></label>
+      <label class="grow"><span data-i18n="ven.addcode">Code to read as well</span><input name="id" type="text" maxlength="180" placeholder="xyz:TSLA" spellcheck="false"></label>
+      <button type="submit" data-i18n="ven.addbutton">Add</button>
+    </form>
+    <p id="external-answer" class="fine" aria-live="polite"></p>
+  </section>
 </main>
 <footer>
   <p data-i18n="foot.1">This panel runs on your own computer and is reachable only from it. Stop it with Ctrl+C in the terminal that started it.</p>

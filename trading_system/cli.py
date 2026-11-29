@@ -105,9 +105,21 @@ def parser():
                      help="weekend_windows: weekends and holidays only. whenever_closed: any time the US market is closed")
     ext.add_argument("--inconsistent", dest="alert_inconsistent", type=float, help="Points between venues beyond which one is left out")
     ext.add_argument("--trade-age", dest="alert_trade_age", type=float, help="Seconds after which a venue's last trade is too old to use")
+    ext.add_argument("--add-group", dest="alert_add_group", metavar="NAME",
+                     help="Add or replace a group, with --kind, --threshold and --members. Its members are added to the watchlist")
+    ext.add_argument("--kind", dest="alert_kind", choices=["index", "stock"], default="stock")
+    ext.add_argument("--threshold", dest="alert_threshold", type=float, default=3.0, help="Move threshold of the new group, in percent")
+    ext.add_argument("--members", dest="alert_members", nargs="+", default=[], metavar="CODE",
+                     help="Codes of the same stock on several venues, for example xyz:TSLA TSLA-USDT-SWAP PF_TSLAXUSD TSLABUSDT")
+    ext.add_argument("--remove-group", dest="alert_remove_group", metavar="NAME")
     switch = ext.add_mutually_exclusive_group()
     switch.add_argument("--on", dest="alert_enabled", action="store_const", const=True, help="Turn alerts on")
     switch.add_argument("--off", dest="alert_enabled", action="store_const", const=False, help="Turn alerts off (readings are still recorded)")
+    ext = commands.add_parser("ext-watch", help="Show or change what a snapshot reads. A perpetual or token code names its own venue; "
+                                                "a Polymarket slug or Kalshi ticker needs --source")
+    ext.add_argument("--source", dest="watch_source", choices=sources)
+    ext.add_argument("--add", dest="watch_add", nargs="+", default=[], metavar="CODE")
+    ext.add_argument("--remove", dest="watch_remove", nargs="+", default=[], metavar="CODE")
     ext = commands.add_parser("ext-snapshot", help="Read-only: read every item of <runtime>/external/watchlist.json once and append "
                                                    "the readings to today's file; with --every, keep doing so until stopped")
     ext.add_argument("--every", type=int, help="Seconds between snapshots (at least 30)")
@@ -213,7 +225,7 @@ def main(argv=None):
         value.update(settings_file=str(path) if path else None, orders_submitted=False)
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] != "FAILED" else 1
-    if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot", "ext-alerts"):
+    if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot", "ext-alerts", "ext-watch"):
         from trading_system import external_store
         try:
             if args.command == "ext-quote":
@@ -223,7 +235,12 @@ def main(argv=None):
             else:
                 from trading_system.runtime import resolve_runtime_dir
                 folder = resolve_runtime_dir(args.runtime_dir)
-                if args.command == "ext-alerts":
+                if args.command == "ext-watch":
+                    items = external_store.change_watchlist(folder, add=[(args.watch_source, name) for name in args.watch_add],
+                                                            remove=[(args.watch_source, name) for name in args.watch_remove])
+                    value = {"status": "EXTERNAL_WATCHLIST", "watching": items, "orders_submitted": False,
+                             "note": "A change takes effect at the next snapshot."}
+                elif args.command == "ext-alerts":
                     from datetime import datetime, timezone
                     from trading_system import external_alerts
                     thresholds = {}
@@ -235,6 +252,11 @@ def main(argv=None):
                             separator = ""
                         if not separator or not name.strip():
                             raise external_alerts.ExternalDataError("USE_GROUP_EQUALS_PERCENT")
+                    if args.alert_remove_group:
+                        external_alerts.remove_group(folder, args.alert_remove_group)
+                    if args.alert_add_group:
+                        external_alerts.add_group(folder, name=args.alert_add_group, kind=args.alert_kind, move_percent=args.alert_threshold,
+                                                  members=args.alert_members)
                     if thresholds or args.alert_when or args.alert_enabled is not None or args.alert_inconsistent is not None or args.alert_trade_age is not None:
                         external_alerts.change_rules(folder, thresholds=thresholds, when=args.alert_when, enabled=args.alert_enabled,
                                                      inconsistent_points=args.alert_inconsistent, max_trade_age_seconds=args.alert_trade_age)
@@ -243,7 +265,15 @@ def main(argv=None):
                     value = external_store.download_history(folder, source=args.source, identifier=args.external_id,
                                                             interval=args.interval, days=args.days)
                 elif args.every is not None:
-                    value = external_store.collect(folder, every=args.every, send=external_store._telegram())
+                    listen = None
+                    try:
+                        from trading_system import notify, telegram_commands
+                        settings = notify.load_settings()
+                        if settings is not None:
+                            listen = lambda seconds: telegram_commands.listen(folder, seconds, settings=settings)
+                    except Exception:
+                        listen = None                        # notices are not set up, or their settings cannot be read: just wait
+                    value = external_store.collect(folder, every=args.every, send=external_store._telegram(), listen=listen)
                 else:
                     value = external_store.snapshot(folder, send=external_store._telegram())
         except Exception as error:

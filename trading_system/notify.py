@@ -1,11 +1,12 @@
-"""Notices to the user's own phone through a Telegram bot. One way: the system tells, it never listens.
+"""Notices to the user's own phone through a Telegram bot.
 
 What this is for: the user is away from the computer and something needs to be
 known (an order with an unknown outcome, the daily loss stop, a stop that is
 not protecting) or is worth knowing (an order sent, a fill, the day's result).
 
-What it is not: a way to operate the system. No message is read back, no
-command is accepted, and nothing here can place, change or cancel an order.
+What it is not: a way to trade. This module only sends. A separate module,
+``telegram_commands``, lets the owner change reminder settings from the phone;
+nothing reachable from Telegram can place, change or cancel an order.
 
 Safety properties:
 - The bot token and the chat it writes to come from one local file in the
@@ -73,12 +74,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _post(token, method, body):
+def _post(token, method, body, timeout=TIMEOUT_SECONDS):
     """The one place that touches the network. Returns Telegram's decoded answer."""
     request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=json.dumps(body).encode("utf-8"),
                                      headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT_SECONDS) as response:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as response:
             raw = response.read(1_000_000)
     except urllib.error.HTTPError as error:
         raise NotifyError("NOTIFY_REFUSED_BY_TELEGRAM" if error.code in (400, 401, 403, 404) else "NOTIFY_RATE_LIMITED"

@@ -373,7 +373,9 @@ class ExternalMarkets:
                 _fail("EXTERNAL_FIELD_INVALID")
         return {"source": KRAKEN, "id": name, "observed_at": observed, "price": _number(row.get("last"), minimum=0),
                 "reference_price": _optional(row.get("markPrice"), minimum=0), "bid": _optional(row.get("bid"), minimum=0),
-                "ask": _optional(row.get("ask"), minimum=0), "funding_rate": _optional(row.get("fundingRate")),
+                "ask": _optional(row.get("ask"), minimum=0),
+                # This venue's "fundingRate" is an amount of money per contract; the rate comparable with other venues is the relative one.
+                "funding_rate": _optional(row.get("relativeFundingRate")),
                 "open_interest": _optional(row.get("openInterest"), minimum=0),
                 "volume_24h_usd": _optional(row.get("volumeQuote"), minimum=0), "venue_time": traded, "venue_time_is": "last trade"}
 
@@ -521,3 +523,29 @@ def _ordered(candles):
     if any(later["start"] <= earlier["start"] for earlier, later in zip(candles, candles[1:])):
         _fail("EXTERNAL_CANDLES_OUT_OF_ORDER")
     return candles
+
+
+def source_of(identifier):
+    """Which venue a perpetual or token code belongs to, from its form and the lists above. None when it is neither."""
+    if not isinstance(identifier, str):
+        return None
+    if identifier in OKX_SWAPS:
+        return OKX
+    if identifier in KRAKEN_PERPS:
+        return KRAKEN
+    if identifier in BINANCE_STOCK_TOKENS + BINANCE_REFERENCE:
+        return BINANCE
+    if _HL_NAME.fullmatch(identifier):
+        return HYPERLIQUID
+    return None
+
+
+def check_id(source, identifier):
+    """Is this a code the reader would ever request from this venue? Raises with a static code when not."""
+    patterns = {POLYMARKET: _PM_SLUG, KALSHI: _KALSHI_TICKER}
+    if source in patterns:
+        if not isinstance(identifier, str) or not patterns[source].fullmatch(identifier):
+            _fail("INVALID_EXTERNAL_ID")
+    elif source not in SOURCES or source_of(identifier) != source:
+        _fail("INVALID_EXTERNAL_ID")
+    return identifier

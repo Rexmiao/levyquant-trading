@@ -1,0 +1,173 @@
+"""A few commands the owner may send to their own Telegram bot. Reminder settings only: never an order.
+
+What can be done from the phone, and nothing else:
+- ask for the current readings and settings;
+- change the alert threshold of a group;
+- turn the alerts on or off, and choose when they apply.
+
+What cannot be done from the phone, by design: recording, confirming or
+cancelling an order or a ticket, changing the mode, pausing or resuming
+trading, changing limits. A Telegram account can be lost or taken over; whoever
+holds it can then change when reminders ring, and nothing about the account.
+
+Who is listened to: only messages from the one chat written in the local
+settings file, in a private chat, sent by that same person. Anything else is
+dropped without an answer. A message older than two minutes is not carried out:
+after the program was off, yesterday's "turn alerts off" must not act today.
+The first time the listener runs, everything already waiting is skipped.
+
+The commands are fixed words, in English or Chinese. There is no free
+conversation here: a sentence that is not one of them gets the list of what can
+be said.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+
+from . import external_alerts, notify
+from .external_markets import ExternalDataError
+
+MAX_COMMAND_AGE_SECONDS = 120
+MAX_COMMANDS_PER_POLL = 5
+HELP = ("可以发这些（中英文都行）：\n"
+        "状态 / status：提醒设置和各组现在的读数\n"
+        "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
+        "提醒 开 / 提醒 关 / alerts on / alerts off\n"
+        "时段 周末 / 时段 休市 / when weekend / when closed：只在周末和假期提醒，或美股休市时都提醒\n"
+        "帮助 / help\n"
+        "这里只能改提醒，不能下单、确认订单或暂停交易。")
+_SET = re.compile(r"(?:/?set|阈值|门槛)\s+([A-Za-z][A-Za-z0-9]{0,19})\s*=?\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%?\Z", re.IGNORECASE)
+_SWITCH = {"on": True, "开": True, "打开": True, "开启": True, "off": False, "关": False, "关闭": False}
+_WHEN = {"weekend": "weekend_windows", "周末": "weekend_windows", "closed": "whenever_closed", "休市": "whenever_closed"}
+
+
+def describe(runtime_dir, now):
+    """The settings and the latest reading of each group, as a short text."""
+    shown = external_alerts.describe(runtime_dir, now=now)
+    lines = ["提醒：" + ("开" if shown["enabled"] else "关") + "，" + ("只在周末和假期" if shown["when"] == "weekend_windows" else "美股休市时都提醒")]
+    for group in shown["groups"]:
+        move = group["latest_move_percent"]
+        if move is None:
+            reading = "还没有读数"
+        else:
+            reading = f"{move:+.2f}%"
+            if group["latest_age_seconds"] is not None:
+                minutes = group["latest_age_seconds"] // 60
+                reading += f"（{minutes} 分钟前）" if minutes else "（刚刚）"
+            if group["latest_age_seconds"] is not None and group["latest_age_seconds"] > 900:
+                reading += "，读数已过时，采集程序可能没在运行"
+        lines.append(f"{group['group']}：{reading}，阈值 {group['threshold_percent']:g}%")
+    return "\n".join(lines)
+
+
+def handle(runtime_dir, text, *, now):
+    """Carry out one command and return the answer. Never raises: a refusal is an answer too."""
+    words = text.strip() if isinstance(text, str) else ""
+    if not words or len(words) > 200:
+        return HELP
+    lowered = words.casefold().lstrip("/")
+    try:
+        if lowered in ("status", "状态", "读数", "readings", "alerts", "提醒"):
+            return describe(runtime_dir, now)
+        if lowered in ("help", "帮助", "start", "?", "？"):
+            return HELP
+        match = _SET.fullmatch(words)
+        if match:
+            name, percent = match.group(1).upper(), float(match.group(2))
+            external_alerts.change_rules(runtime_dir, thresholds={name: percent})
+            return f"已把 {name} 的提醒阈值改成 {percent:g}%，下一次读数时生效。\n" + describe(runtime_dir, now)
+        parts = lowered.split()
+        if len(parts) == 2 and parts[0] in ("alerts", "提醒") and parts[1] in _SWITCH:
+            external_alerts.change_rules(runtime_dir, enabled=_SWITCH[parts[1]])
+            return ("提醒已开启。" if _SWITCH[parts[1]] else "提醒已关闭。读数照常记录。") + "\n" + describe(runtime_dir, now)
+        if len(parts) == 2 and parts[0] in ("when", "时段") and parts[1] in _WHEN:
+            external_alerts.change_rules(runtime_dir, when=_WHEN[parts[1]])
+            return "提醒时段已修改。\n" + describe(runtime_dir, now)
+    except ExternalDataError as error:
+        reasons = {"UNKNOWN_ALERT_GROUP": "没有这个组。发“状态”可以看到有哪些组。", "INVALID_ALERT_RULES": "这个数值不在允许的范围内（0.05 到 50）。"}
+        return "没有修改：" + reasons.get(error.code, error.code)
+    return "没有听懂。\n" + HELP
+
+
+def _state_path():
+    path = notify.settings_path()
+    return None if path is None else Path(path).with_name("telegram-commands.json")
+
+
+def poll(runtime_dir, *, settings, wait_seconds=0, post=None, clock=None):
+    """Read the messages waiting for the bot once, carry out the owner's commands, answer each. Returns a small summary.
+
+    ``wait_seconds`` asks Telegram to hold the request open until a message
+    arrives (long polling), so that an answer comes within seconds.
+    """
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    state_file = _state_path()
+    if state_file is None:
+        return {"status": "TELEGRAM_COMMANDS_OFF"}
+    try:
+        offset = json.loads(state_file.read_text(encoding="utf-8"))["next_update"]
+        if type(offset) is not int:
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        offset = None
+    body = {"timeout": int(wait_seconds) if offset is not None else 0, "allowed_updates": ["message"], "limit": 20}
+    if offset is not None:
+        body["offset"] = offset
+    caller = post or (lambda token, method, payload: notify._post(token, method, payload, timeout=int(wait_seconds) + 15))
+    answer = caller(settings["bot_token"], "getUpdates", body)
+    updates = answer.get("result") if isinstance(answer, dict) else None
+    if not isinstance(updates, list):
+        raise notify.NotifyError("NOTIFY_ANSWER_UNREADABLE")
+    handled = ignored = skipped = 0
+    newest = offset - 1 if offset is not None else None
+    now = clock()
+    for update in updates:
+        if not isinstance(update, dict) or type(update.get("update_id")) is not int:
+            continue
+        newest = update["update_id"] if newest is None else max(newest, update["update_id"])
+        message = update.get("message") if isinstance(update.get("message"), dict) else {}
+        chat, sender = message.get("chat") or {}, message.get("from") or {}
+        mine = (isinstance(chat, dict) and isinstance(sender, dict) and str(chat.get("id")) == settings["chat_id"]
+                and chat.get("type") == "private" and str(sender.get("id")) == settings["chat_id"] and sender.get("is_bot") is not True)
+        if not mine or not isinstance(message.get("text"), str):
+            ignored += 1                                     # somebody else, a group, a bot, or not text: no answer at all
+            continue
+        sent = message.get("date")
+        too_old = type(sent) is not int or (now - datetime.fromtimestamp(sent, tz=timezone.utc)).total_seconds() > MAX_COMMAND_AGE_SECONDS
+        if offset is None or too_old or handled >= MAX_COMMANDS_PER_POLL:
+            skipped += 1                                     # waiting from before the listener ran, or too many at once: not carried out
+            continue
+        reply = handle(runtime_dir, message["text"], now=now)
+        handled += 1
+        try:
+            notify.send(settings, reply, urgent=False, post=post)
+        except notify.NotifyError:
+            pass                                             # the change, if any, was made; the answer could not be delivered
+    if newest is not None:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = state_file.with_name(state_file.name + ".tmp")
+        temporary.write_text(json.dumps({"next_update": newest + 1}), encoding="utf-8")
+        os.replace(temporary, state_file)
+    elif offset is None:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps({"next_update": 0}), encoding="utf-8")       # nothing was waiting: start from the next message
+    return {"status": "TELEGRAM_COMMANDS_POLLED", "handled": handled, "ignored": ignored, "skipped": skipped}
+
+
+def listen(runtime_dir, seconds, *, settings, post=None, clock=None, monotonic=None):
+    """Listen for commands for about ``seconds`` seconds, then return. Used by the collector between two snapshots."""
+    import time
+    monotonic = monotonic or time.monotonic
+    until, handled = monotonic() + seconds, 0
+    while True:
+        remaining = until - monotonic()
+        if remaining <= 0:
+            return handled
+        try:
+            handled += poll(runtime_dir, settings=settings, wait_seconds=max(1, min(20, int(remaining))), post=post, clock=clock).get("handled", 0)
+        except notify.NotifyError:
+            time.sleep(min(5, max(0, remaining)))            # Telegram unreachable: wait a little, the snapshot schedule goes on

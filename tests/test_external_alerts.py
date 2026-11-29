@@ -322,3 +322,64 @@ def test_the_panel_shows_the_settings_and_saves_a_change_and_refuses_a_bad_one(t
             assert act(runtime, "alert-settings", body) == {"status": "REJECTED", "reason": reason}
         assert {group["group"]: group["threshold_percent"] for group in snapshot(runtime)["alert_settings"]["groups"]}["NVDA"] == 1.5
         assert broker.writes() == [] and runtime.db.execute("SELECT COUNT(*) FROM intents").fetchone()[0] == 0     # a settings change is never an order
+
+
+def test_a_group_can_be_added_and_removed_and_its_members_are_then_read(tmp_path):
+    from trading_system.external_alerts import add_group, remove_group
+    rules = add_group(tmp_path, name="TSLA", kind="stock", move_percent=3, members=["xyz:TSLA", "TSLA-USDT-SWAP", "PF_TSLAXUSD", "TSLABUSDT"])
+    assert rules["groups"]["TSLA"] == {"kind": "stock", "move_percent": 3.0, "members": ("xyz:TSLA", "TSLA-USDT-SWAP", "PF_TSLAXUSD", "TSLABUSDT")}
+    watching = {(source, name) for source, name in external_store.load_watchlist(tmp_path)}
+    assert {("hyperliquid", "xyz:TSLA"), ("okx", "TSLA-USDT-SWAP"), ("kraken", "PF_TSLAXUSD"), ("binance", "TSLABUSDT")} <= watching
+    assert add_group(tmp_path, name="TSLA", kind="stock", move_percent=4, members=["xyz:TSLA", "TSLA-USDT-SWAP"])["groups"]["TSLA"]["move_percent"] == 4.0
+    path = tmp_path / "external" / "alerts.json"
+    before = path.read_text(encoding="utf-8")
+    for kwargs, code in ((dict(name="tsla", kind="stock", move_percent=3, members=["xyz:AAPL"]), "INVALID_ALERT_GROUP"),
+                         (dict(name="AAPL", kind="crypto", move_percent=3, members=["xyz:AAPL"]), "INVALID_ALERT_GROUP"),
+                         (dict(name="AAPL", kind="stock", move_percent=3, members=[]), "INVALID_ALERT_GROUP_MEMBERS"),
+                         (dict(name="AAPL", kind="stock", move_percent=3, members=["AAPL"]), "INVALID_ALERT_GROUP_MEMBERS"),
+                         (dict(name="AAPL", kind="stock", move_percent=3, members=["SPX-USDT-SWAP"]), "INVALID_ALERT_GROUP_MEMBERS"),
+                         (dict(name="AAPL", kind="stock", move_percent=3, members=["xyz:NVDA"]), "MEMBER_ALREADY_IN_ANOTHER_GROUP"),
+                         (dict(name="AAPL", kind="stock", move_percent=0, members=["xyz:AAPL"]), "INVALID_ALERT_RULES")):
+        with pytest.raises(ExternalDataError) as caught:
+            add_group(tmp_path, **kwargs)
+        assert caught.value.code == code and path.read_text(encoding="utf-8") == before
+    assert "TSLA" not in remove_group(tmp_path, "TSLA")["groups"]
+    assert ("hyperliquid", "xyz:TSLA") in {(source, name) for source, name in external_store.load_watchlist(tmp_path)}     # still recorded
+    with pytest.raises(ExternalDataError):
+        remove_group(tmp_path, "TSLA")
+
+
+def test_the_panel_adds_and_removes_groups_and_watched_codes(tmp_path):
+    from trading_system.ui import act, snapshot
+    from tests.test_option_desk import system
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        saved = {"status": "EXTERNAL_SETTINGS_SAVED"}
+        assert act(runtime, "alert-group-add", {"name": "TSLA", "kind": "stock", "move_percent": 3, "members": ["xyz:TSLA", "TSLA-USDT-SWAP"]}) == saved
+        shown = snapshot(runtime)["alert_settings"]
+        assert "TSLA" in {group["group"] for group in shown["groups"]} and {"source": "okx", "id": "TSLA-USDT-SWAP"} in shown["watching"]
+        assert act(runtime, "watch-add", {"id": "xyz:AAPL"}) == saved and act(runtime, "watch-add", {"source": "kalshi", "id": "KXFED-26DEC-T4.00"}) == saved
+        assert act(runtime, "watch-remove", {"source": "hyperliquid", "id": "xyz:AAPL"}) == saved
+        assert act(runtime, "alert-group-remove", {"name": "TSLA"}) == saved
+        for action, body, reason in (("watch-add", {"id": "SPX-USDT-SWAP"}, "SOURCE_NEEDED_FOR_THIS_ID"), ("watch-add", {}, "INVALID_REQUEST"),
+                                     ("watch-add", {"id": "xyz:AAPL", "mode": "x"}, "INVALID_REQUEST"), ("alert-group-remove", {"name": "TSLA"}, "UNKNOWN_ALERT_GROUP"),
+                                     ("alert-group-add", {"name": "TSLA"}, "INVALID_REQUEST"),
+                                     ("alert-group-add", {"name": "X", "kind": "stock", "move_percent": 3, "members": ["xyz:NVDA"]}, "MEMBER_ALREADY_IN_ANOTHER_GROUP")):
+            assert act(runtime, action, body) == {"status": "REJECTED", "reason": reason}
+        assert broker.writes() == [] and runtime.db.execute("SELECT COUNT(*) FROM intents").fetchone()[0] == 0
+
+
+def test_the_commands_change_the_watchlist_and_the_groups(tmp_path, capsys):
+    from trading_system import cli
+    base = ["--runtime-dir", str(tmp_path / "runtime")]
+    assert cli.main(base + ["ext-watch", "--add", "xyz:TSLA", "TSLA-USDT-SWAP"]) == 0
+    assert {"source": "okx", "id": "TSLA-USDT-SWAP"} in json.loads(capsys.readouterr().out)["watching"]
+    assert cli.main(base + ["ext-watch", "--source", "kalshi", "--add", "KXFED-26DEC-T4.00"]) == 0
+    capsys.readouterr()
+    assert cli.main(base + ["ext-watch", "--add", "SPX-USDT-SWAP"]) == 1
+    assert json.loads(capsys.readouterr().out)["code"] == "SOURCE_NEEDED_FOR_THIS_ID"
+    assert cli.main(base + ["ext-alerts", "--add-group", "TSLA", "--kind", "stock", "--threshold", "3", "--members", "xyz:TSLA", "TSLA-USDT-SWAP"]) == 0
+    assert "TSLA" in {group["group"] for group in json.loads(capsys.readouterr().out)["groups"]}
+    assert cli.main(base + ["ext-alerts", "--remove-group", "TSLA"]) == 0
+    assert "TSLA" not in {group["group"] for group in json.loads(capsys.readouterr().out)["groups"]}
+    assert cli.main(base + ["ext-watch", "--remove", "xyz:TSLA"]) == 0
+    assert {"source": "hyperliquid", "id": "xyz:TSLA"} not in json.loads(capsys.readouterr().out)["watching"]

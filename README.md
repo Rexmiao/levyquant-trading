@@ -131,11 +131,11 @@ Six public services are read without an account or a key: stock and index perpet
 & $py -m trading_system --runtime-dir $env:TRADING_RUNTIME_DIR ext-snapshot --every 300
 ```
 
-What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. While the US market is closed, each snapshot also builds one composite reading per group of venues (the median of their moves since the last US close, leaving out a venue whose last trade is more than five minutes old or that disagrees with the others) and raises an alert when it passes your threshold in `external\alerts.json`. The starting thresholds (1.2% for the Nasdaq-100 group, 1.0% for the S&P 500 group, 2.3% for Nvidia) and the times at which alerts apply (weekends and holidays only) follow a study of 29 weekends by the research project; they are yours to change. An alert is written to `external\alerts\` and, if notices are set up, rings your phone. You do not need to edit that file by hand: the local panel has an "Alert settings" form under "Other markets", and `ext-alerts` does the same from the command line, for example `ext-alerts --set NVDA=1.5 --when whenever_closed`; without options it shows the settings beside the latest reading of each group. It is a reminder, not a signal. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
+What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. While the US market is closed, each snapshot also builds one composite reading per group of venues (the median of their moves since the last US close, leaving out a venue whose last trade is more than five minutes old or that disagrees with the others) and raises an alert when it passes your threshold in `external\alerts.json`. The starting thresholds (1.2% for the Nasdaq-100 group, 1.0% for the S&P 500 group, 2.3% for Nvidia) and the times at which alerts apply (weekends and holidays only) follow a study of 29 weekends by the research project; they are yours to change. An alert is written to `external\alerts\` and, if notices are set up, rings your phone. None of these files needs editing by hand. The local panel has an "Other markets" section across the page: a table of groups with each threshold in a box you can change, a form to add a group, and a table of every venue with a button to stop reading it and a field to read one more. The same from the command line: `ext-alerts --set NVDA=1.5 --when whenever_closed`, `ext-alerts --add-group TSLA --kind stock --threshold 3 --members xyz:TSLA TSLA-USDT-SWAP PF_TSLAXUSD TSLABUSDT`, `ext-alerts --remove-group TSLA`, `ext-watch --add xyz:AAPL`, `ext-watch --remove xyz:AAPL`. Without options `ext-alerts` and `ext-watch` only show what is set. It is a reminder, not a signal. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
 
 ### Notices on your phone (optional)
 
-The watch loop can tell you through your own Telegram bot when something needs you (an order with an unknown outcome, the daily loss stop, a stop that is not protecting, the loop stopping) and, silently, when something happened (an order sent, a fill, the day's result). It is one way: no message is read and nothing can be operated from the phone.
+The watch loop can tell you through your own Telegram bot when something needs you (an order with an unknown outcome, the daily loss stop, a stop that is not protecting, the loop stopping) and, silently, when something happened (an order sent, a fill, the day's result). From the phone you can also ask for the current readings and change the reminder settings with a few fixed sentences (below); nothing about orders or trading can be done from there.
 
 1. In Telegram, talk to `@BotFather`, send `/newbot` and follow it. It gives you a bot token. Keep it to yourself.
 2. Create the file `%LOCALAPPDATA%\TradingSystem\notify.json` with `{"telegram": {"bot_token": "<the token>", "chat_id": "0"}}`.
@@ -146,6 +146,18 @@ The watch loop can tell you through your own Telegram bot when something needs y
 & $py -m trading_system notify-chats
 & $py -m trading_system notify-test
 ```
+
+While `ext-snapshot --every` is running it also listens to your bot between two snapshots. Only messages from your own private chat are carried out, and only these:
+
+| Send | What happens |
+| --- | --- |
+| `status` or `状态` | the reminder settings and the latest reading of each group |
+| `set NVDA 1.5` or `阈值 NVDA 1.5` | the alert threshold of that group becomes 1.5% |
+| `alerts on` / `alerts off`, or `提醒 开` / `提醒 关` | reminders on or off; readings are recorded either way |
+| `when weekend` / `when closed`, or `时段 周末` / `时段 休市` | when reminders apply |
+| `help` or `帮助` | this list |
+
+A message from anybody else, in a group, or older than two minutes is dropped without an answer. Recording, confirming or cancelling an order, changing the mode, pausing and resuming cannot be done from Telegram, by design: whoever holds your Telegram account could then only change when reminders ring.
 
 The file stays on your computer; it is not in the repository and neither command prints the token. Messages contain no account or order numbers. A process that has died cannot say so: a notice that the loop stopped is sent only when it stops in an orderly way.
 
@@ -263,7 +275,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1315 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1367 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

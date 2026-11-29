@@ -88,6 +88,39 @@ def load_watchlist(runtime_dir):
     return items
 
 
+def change_watchlist(runtime_dir, *, add=(), remove=()):
+    """Add or remove what a snapshot reads. ``add`` and ``remove`` are (source, id) pairs; a perpetual or token code names its own venue.
+
+    Every code is checked against what the reader can request before anything is
+    written. Whether a Hyperliquid, Polymarket or Kalshi code exists right now
+    is only known at the next snapshot, which reports it as failed if not.
+    """
+    from .external_markets import check_id, source_of
+    load_watchlist(runtime_dir)                               # creates the file when missing; refuses to build on a broken one
+    path = _folder(runtime_dir) / "watchlist.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+
+    def resolve(pair):
+        source, name = pair
+        source = source or source_of(name)
+        if source is None:
+            raise ExternalDataError("SOURCE_NEEDED_FOR_THIS_ID")
+        return source, check_id(source, name)
+
+    for source, name in map(resolve, add):
+        names = value.setdefault(source, [])
+        if name not in names:
+            names.append(name)
+    for source, name in map(resolve, remove):
+        if name not in value.get(source, []):
+            raise ExternalDataError("NOT_IN_THE_WATCHLIST")
+        value[source].remove(name)
+    if sum(len(names) for names in value.values()) > MAX_WATCHLIST:
+        raise ExternalDataError("WATCHLIST_TOO_LONG")
+    _atomic(path, json.dumps(value, indent=2).encode("utf-8"))
+    return [{"source": source, "id": name} for source, name in load_watchlist(runtime_dir)]
+
+
 def _alerts(runtime_dir, readings, markets, send):
     """The alert check must never cost a snapshot: whatever goes wrong in it is reported, not raised."""
     from . import external_alerts
@@ -154,11 +187,13 @@ def snapshot(runtime_dir, *, markets=None, send=None):
             "note": "Readings of other markets, not prices of the stocks themselves. Not a trading rule."}
 
 
-def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send=None):
+def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send=None, listen=None):
     """Take a snapshot every ``every`` seconds until interrupted (or for ``rounds`` rounds)."""
     if type(every) is not int or not MIN_SECONDS_BETWEEN_SNAPSHOTS <= every <= 86400:
         raise ExternalDataError("INVALID_COLLECT_INTERVAL")
-    markets, sleeper, done, last = markets or ExternalMarkets(), sleeper or time.sleep, 0, None
+    markets, done, last = markets or ExternalMarkets(), 0, None
+    # Between two snapshots the collector either sleeps, or listens for the owner's commands on Telegram for that long.
+    sleeper = sleeper or listen or time.sleep
     try:
         while rounds is None or done < rounds:
             last = snapshot(runtime_dir, markets=markets, send=send)

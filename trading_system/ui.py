@@ -28,7 +28,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", 
          "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_BODY = 16 * 1024
 TICKET_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price", "trail_type",
-                 "trail_value", "limit_offset")
+                 "trail_value", "limit_offset", "instrument_type", "open_close")
 _UNKNOWN = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
 
 
@@ -63,6 +63,8 @@ def snapshot(runtime):
         from .veighna_bridge import _at
         alert_settings = external_alerts.describe(runtime.runtime_dir, now=_at(runtime.clock()))
         alert_settings.pop("settings_file", None)        # a path on this computer is of no use to the page
+        from .external_store import load_watchlist
+        alert_settings["watching"] = [{"source": source, "id": name} for source, name in load_watchlist(runtime.runtime_dir)]
     except Exception as error:
         alert_settings = {"error": getattr(error, "code", type(error).__name__)}
     try:
@@ -106,6 +108,26 @@ def _act(runtime, action, body):
             return runtime.desk.cancel(identifier)
         # A strategy proposal is only ever queued for the watch loop, which owns the account.
         return _without_policy(runtime.request_confirmation(identifier))
+    if action in ("alert-group-add", "alert-group-remove", "watch-add", "watch-remove"):
+        # What is read and how it is grouped for reminders. Nothing here touches an order.
+        from . import external_alerts, external_store
+        try:
+            if action == "alert-group-add":
+                if set(body) != {"name", "kind", "move_percent", "members"}:
+                    return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+                external_alerts.add_group(runtime.runtime_dir, **body)
+            elif action == "alert-group-remove":
+                if set(body) != {"name"}:
+                    return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+                external_alerts.remove_group(runtime.runtime_dir, body["name"])
+            else:
+                if not set(body) <= {"source", "id"} or "id" not in body:
+                    return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+                pair = [(body.get("source") or None, body["id"])]
+                external_store.change_watchlist(runtime.runtime_dir, **({"add": pair} if action == "watch-add" else {"remove": pair}))
+        except external_alerts.ExternalDataError as error:
+            return {"status": "REJECTED", "reason": error.code}
+        return {"status": "EXTERNAL_SETTINGS_SAVED"}
     if action == "alert-settings":
         # Reminders about other markets only: thresholds, when they apply, on or off. Nothing here touches an order.
         from . import external_alerts

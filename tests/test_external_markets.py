@@ -87,7 +87,7 @@ class Service:
             name = url.rsplit("/", 1)[1]
             return {"result": "success", "ticker": {"symbol": name, "last": 147.98, "lastTime": self.kraken_last, "markPrice": 148.05,
                                                     "bid": 147.99, "ask": 148.04, "volumeQuote": 1132660.4, "openInterest": 31322.8,
-                                                    "fundingRate": 0.00001, "suspended": self.kraken_suspended}}
+                                                    "fundingRate": 1.12, "relativeFundingRate": 0.00001, "suspended": self.kraken_suspended}}
         if url.startswith("https://futures.kraken.com/api/charts/"):
             return {"candles": self.kraken_candles, "more_candles": False}
         if url.startswith(PM + "slug="):
@@ -469,3 +469,27 @@ def test_history_from_a_service_that_pages_backwards_is_joined_oldest_first(tmp_
     kraken = external_store.download_history(tmp_path, source="kraken", identifier="PF_NVDAXUSD", interval="1h", days=2, markets=markets)
     assert kraken["status"] == "EXTERNAL_HISTORY_SAVED" and kraken["rows"] == 3
     assert [row["id"] for row in external_store.find(source="okx", query="qqq", markets=reader()[0])["results"]] == ["QQQ-USDT-SWAP"]
+
+
+# ---- changing what is read ------------------------------------------------------------------------------------
+
+def test_the_watchlist_is_changed_by_code_and_every_code_is_checked_first(tmp_path):
+    from trading_system.external_markets import check_id, source_of
+    assert [source_of(name) for name in ("xyz:TSLA", "TSLA-USDT-SWAP", "PF_TSLAXUSD", "TSLABUSDT", "SPX-USDT-SWAP", "TSLA", None)] == [
+        "hyperliquid", "okx", "kraken", "binance", None, None, None]
+    watching = external_store.change_watchlist(tmp_path, add=[(None, "xyz:TSLA"), (None, "TSLA-USDT-SWAP"), ("polymarket", SLUG), ("kalshi", "KXFED-26DEC-T4.00")])
+    assert {"source": "hyperliquid", "id": "xyz:TSLA"} in watching and {"source": "okx", "id": "TSLA-USDT-SWAP"} in watching
+    assert {"source": "polymarket", "id": SLUG} in watching and len(watching) == 18
+    assert len(external_store.change_watchlist(tmp_path, add=[(None, "xyz:TSLA")])) == 18             # adding twice changes nothing
+    path = tmp_path / "external" / "watchlist.json"
+    before = path.read_text(encoding="utf-8")
+    for kwargs, code in (({"add": [(None, "SPX-USDT-SWAP")]}, "SOURCE_NEEDED_FOR_THIS_ID"), ({"add": [("okx", "SPX-USDT-SWAP")]}, "INVALID_EXTERNAL_ID"),
+                         ({"add": [("okx", "xyz:TSLA")]}, "INVALID_EXTERNAL_ID"), ({"add": [(None, SLUG)]}, "SOURCE_NEEDED_FOR_THIS_ID"),
+                         ({"add": [("polymarket", "Bad Slug")]}, "INVALID_EXTERNAL_ID"), ({"add": [("nasdaq", "TSLA")]}, "INVALID_EXTERNAL_ID"),
+                         ({"remove": [(None, "xyz:AAPL")]}, "NOT_IN_THE_WATCHLIST"),
+                         ({"add": [(None, "xyz:A%d" % index) for index in range(50)]}, "WATCHLIST_TOO_LONG")):
+        with pytest.raises(ExternalDataError) as caught:
+            external_store.change_watchlist(tmp_path, **kwargs)
+        assert caught.value.code == code and path.read_text(encoding="utf-8") == before
+    assert len(external_store.change_watchlist(tmp_path, remove=[(None, "xyz:TSLA"), ("polymarket", SLUG)])) == 16
+    assert check_id("kalshi", "KXFED-26DEC-T4.00") == "KXFED-26DEC-T4.00"

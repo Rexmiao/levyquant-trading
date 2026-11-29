@@ -210,3 +210,18 @@ def test_the_panel_command_refuses_a_folder_without_a_journal(tmp_path, capsys):
     assert cli.main(["--runtime-dir", str(tmp_path / "typo"), "ui", "--no-browser", "--port", "8799"]) == 1
     assert "no journal" in json.loads(capsys.readouterr().out)["reason"]
     assert not (tmp_path / "typo" / "journal.sqlite3").exists()      # and it did not create one
+
+
+def test_the_panel_can_record_an_option_ticket_with_the_same_checks_as_the_command_line(tmp_path):
+    from trading_system.ui import TICKET_FIELDS, act
+    from tests.test_option_desk import BUY, CALL, limits, system
+    assert {"instrument_type", "open_close"} <= set(TICKET_FIELDS)
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        ticket = act(runtime, "ticket", {"ticket": BUY})
+        assert ticket["status"] == "AWAITING_CONFIRMATION" and "TO OPEN" in ticket["order"].upper()
+        assert act(runtime, "ticket", {"ticket": {**BUY, "open_close": "CLOSE"}})["reason"] == "SHORT_OPTIONS_NOT_AVAILABLE_YET"
+        assert act(runtime, "ticket", {"ticket": {**BUY, "symbol": "SPX240405C5000000"}})["reason"] == "INDEX_OPTIONS_NOT_SUPPORTED"
+        assert act(runtime, "ticket", {"ticket": {**BUY, "strategy": "x"}})["reason"] == "UNKNOWN_TICKET_FIELD"
+        assert broker.writes() == []
+    with system(tmp_path / "b", policy=limits(options=None), max_contracts=0) as (runtime, adapter, broker, session, clock):
+        assert act(runtime, "ticket", {"ticket": BUY}) == {"status": "REJECTED", "reason": "OPTION_LIMITS_REQUIRED"}

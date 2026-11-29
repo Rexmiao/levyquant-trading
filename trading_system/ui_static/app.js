@@ -20,6 +20,9 @@ const ZH = {
   "ask.auto": "现在是全自动方式，记录这张票据就等于确认它：盯盘循环会把它发到模拟账户，或开始盯这张止损。确定吗？",
   "ans.recorded.auto": "已记录并已确认（全自动方式）。这是程序生成的确切文字（原文为英文）：",
   "f.side": "方向", "f.quantity": "股数", "f.symbol": "代码", "f.type": "订单类型",
+  "f.instrument": "品种", "inst.EQUITY": "股票", "inst.OPTION": "期权（限价单：买入开仓，或卖出平仓）", "f.contracts": "张数", "f.contract": "合约代码",
+  "f.premium": "限价（每股权利金，美元）",
+  "new.option": "期权票据需要限额文件里有 options 部分。买入是开仓，卖出是平掉本系统自己买入的合约。合约代码示例：SPY261218C730000。",
   "type.LIMIT": "限价", "type.STOP": "止损", "type.STOP_LIMIT": "止损限价", "type.TRAILING_STOP": "跟踪止损", "type.TRAILING_STOP_LIMIT": "跟踪止损限价",
   "f.limit": "限价（美元）", "f.stop": "止损价（美元）", "f.trailtype": "跟踪方式", "f.trailvalue": "跟踪距离",
   "trail.AMOUNT": "金额（美元）", "trail.PERCENT": "百分比", "f.offset": "限价偏移（美元）", "f.cap": "最多花多少（美元）",
@@ -35,6 +38,13 @@ const ZH = {
   "alerts.note": "下一次读数时生效。这些是关于其他市场的提醒，不会下任何订单。起始值来自对 29 个周末的研究，你可以自己改。",
   "alerts.threshold": "阈值 %", "alerts.now": "现在", "alerts.nodata": "还没有读数", "alerts.would": "按这个阈值会提醒", "alerts.error": "提醒设置读不出来：",
   "ext.composite": "较上个美股收盘，{n} 家平台的中位数，剔除 {x} 家", "ext.inconsistent": "各平台不一致",
+  "grp.title": "分组：把几家平台当成一个读数", "grp.name": "组", "grp.move": "较上个美股收盘", "grp.venues": "平台", "grp.threshold": "提醒阈值 ± %",
+  "grp.state": "按这个阈值", "grp.used": "用 {n} 家，剔除 {x} 家", "grp.listed": "个成员", "grp.outside": "现在不在提醒时段", "grp.quiet": "不会提醒",
+  "grp.stock": "个股", "grp.index": "指数", "grp.add": "新增一个组", "grp.newname": "名称", "grp.kind": "类型", "grp.members": "各平台的代码，用空格分开",
+  "grp.addbutton": "新增这个组",
+  "ven.title": "各平台分别的读数", "ven.code": "代码", "ven.venue": "平台", "ven.price": "价格", "ven.volume": "24 小时成交（美元）", "ven.funding": "资金费率",
+  "ven.trade": "最后成交", "ven.read": "读取于", "ven.thin": "太久，不参与合成", "ven.notyet": "还没有读数，下一次快照时读取",
+  "ven.addsource": "平台", "ven.auto": "由代码判断", "ven.addcode": "再多读一个代码", "ven.addbutton": "加入",
   "ext.failed": "读取失败", "ext.old": "已过时", "ext.ago": "前", "ext.funding": "资金费率", "ext.volume": "24 小时成交",
   "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
   "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
@@ -73,6 +83,8 @@ const EN = {
   "alerts.threshold": "threshold %", "alerts.now": "now", "alerts.nodata": "no reading yet", "alerts.would": "would alert at this threshold",
   "alerts.error": "The alert settings cannot be read: ",
   "ext.composite": "since the last US close, median of {n} venues, {x} left out", "ext.inconsistent": "venues disagree",
+  "grp.used": "{n} used, {x} left out", "grp.listed": "members", "grp.outside": "outside the alert hours now", "grp.quiet": "no alert",
+  "ven.thin": "too old, not used in a group", "ven.notyet": "no reading yet; read at the next snapshot",
   "ext.failed": "read failed", "ext.old": "stale", "ext.ago": "ago", "ext.funding": "funding", "ext.volume": "24h volume",
   "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
   "book.error": "The recorded fills do not add up, so no book can be shown. This needs a person to look: ",
@@ -95,6 +107,7 @@ const EN = {
   "a.offline": "The panel cannot reach its local server, so what is shown may be out of date. Was it stopped in the terminal?",
   "ans.recorded": "Recorded. This is the exact text the program generated:",
   "ans.recorded.auto": "Recorded and confirmed (fully automatic mode). This is the exact text the program generated:",
+  "f.contracts": "Contracts", "f.contract": "Contract", "f.premium": "Limit (premium per share, USD)",
   "new.note.auto": "The mode is fully automatic: recording is confirming. After \"Yes\", the watch loop sends the order or starts watching the stop.",
   "new.note.alert": "The mode is alert only: a ticket is only recorded. It cannot be confirmed and is never sent.",
   "ask.auto": "The mode is fully automatic, so recording this ticket confirms it at once: the watch loop sends it to the paper account, or starts watching this stop. Confirm?", "ans.rejected": "Refused:", "ans.done": "Done:", "ans.failed": "It did not work:",
@@ -197,8 +210,16 @@ function applyLanguage() {
   render();
 }
 function showFields() {
-  const type = $('#ticket [name="order_type"]').value;
+  const option = $('#ticket [name="instrument_type"]').value === "OPTION";
+  const kind = $('#ticket [name="order_type"]');
+  if (option) kind.value = "LIMIT";                       // an option ticket is a limit order: there are no option stops yet
+  kind.disabled = option;
+  const type = kind.value;
   for (const label of document.querySelectorAll("#ticket label[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(type);
+  $("#quantity-label").textContent = t(option ? "f.contracts" : "f.quantity");
+  $("#symbol-label").textContent = t(option ? "f.contract" : "f.symbol");
+  $("#limit-label").textContent = t(option ? "f.premium" : "f.limit");
+  $("#option-note").hidden = !option;
 }
 
 function stat(key, value, tone, extra) {
@@ -316,30 +337,8 @@ function render() {
     book.replaceChildren(...parts);
   }
 
-  const outside = $("#external-body"), readings = state.external || [];
-  if (!readings.length) {
-    outside.replaceChildren(el("p", { class: "empty" }, t("ext.none")));
-  } else {
-    const age = (seconds) => seconds < 90 ? seconds + " s" : seconds < 5400 ? Math.round(seconds / 60) + " min" : Math.round(seconds / 3600) + " h";
-    outside.replaceChildren(el("table", null, el("tbody", null, ...readings.map((item) => {
-      const detail = item.failed ? t("ext.failed") + ": " + item.failed
-        : [item.question, item.funding_rate === undefined ? null : t("ext.funding") + " " + (Number(item.funding_rate) * 100).toFixed(4) + "%",
-           item.volume_24h_usd === undefined ? null : t("ext.volume") + " " + Math.round(Number(item.volume_24h_usd)).toLocaleString() + " USD"].filter(Boolean).join(" · ");
-      // A reading older than fifteen minutes is marked: it says what the market was, not what it is.
-      const composite = item.source === "composite";
-      const figure = item.failed ? "—" : composite ? (item.move_percent === undefined ? "—" : (item.move_percent > 0 ? "+" : "") + Number(item.move_percent).toFixed(2) + "%")
-        : String(item.price ?? "—");
-      if (composite && !item.failed) {
-        return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, figure),
-          el("td", null, t("ext.composite", { n: String(item.venues_used), x: String(item.venues_excluded) }) + (item.inconsistent ? " · " + t("ext.inconsistent") : ""),
-            el("br"), el("span", { class: "fine" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : ""))));
-      }
-      return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, figure),
-        el("td", null, detail, detail ? el("br") : "", el("span", { class: "fine" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : ""))));
-    }))), el("p", { class: "fine" }, t("ext.note")));
-  }
+  renderExternal(state);
 
-  renderAlertSettings(state.alert_settings);
 
   const report = $("#report-body");
   if (!state.report || !state.report.text) {
@@ -351,41 +350,82 @@ function render() {
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
-let alertDirty = false;                 // the person is editing the alert form: a refresh must not overwrite what they typed
-function renderAlertSettings(settings) {
-  const form = $("#alert-form");
-  if (!settings || settings.error) {
-    form.hidden = true;
-    if (settings && settings.error) $("#external-body").append(el("p", { class: "empty" }, t("alerts.error") + settings.error));
-    return;
-  }
-  form.hidden = false;
-  if (alertDirty || form.contains(document.activeElement)) return;
+let alertDirty = false;                 // the person is editing the alert table: a refresh must not overwrite what they typed
+function age(seconds) {
+  return seconds < 90 ? seconds + " s" : seconds < 5400 ? Math.round(seconds / 60) + " min" : Math.round(seconds / 3600) + " h";
+}
+function renderExternal(state) {
+  const readings = state.external || [], settings = state.alert_settings || {};
+  const byId = Object.fromEntries(readings.map((item) => [item.source + "|" + item.id, item]));
+  const watching = settings.watching || readings.filter((item) => item.source !== "composite").map((item) => ({ source: item.source, id: item.id }));
+  $("#venue-empty").hidden = watching.length > 0;
+  $("#venue-rows").replaceChildren(...watching.map((entry) => {
+    const item = byId[entry.source + "|" + entry.id];
+    const remove = el("td", null, button("×", "ghost", () => externalAction("watch-remove", { source: entry.source, id: entry.id })));
+    if (!item) return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, entry.id), el("td", null, entry.source), el("td", { colspan: "5", class: "fine" }, t("ven.notyet")), remove);
+    if (item.failed) return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, entry.id), el("td", null, entry.source), el("td", { colspan: "5" }, t("ext.failed") + ": " + item.failed), remove);
+    const traded = item.last_trade_age_seconds;
+    // A venue whose last trade is more than five minutes old is not used in a group: say so where the eye is.
+    const tradeCell = traded === undefined || traded === null ? "—" : age(traded) + " " + t("ext.ago") + (traded > 300 ? " · " + t("ven.thin") : "");
+    return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, entry.id), el("td", null, entry.source),
+      el("td", { class: "mono nowrap" }, item.question ? String(item.price ?? "—") + " · " + item.question : String(item.price ?? "—")),
+      el("td", { class: "mono nowrap" }, item.volume_24h_usd === undefined ? "—" : Math.round(Number(item.volume_24h_usd)).toLocaleString()),
+      el("td", { class: "mono nowrap" }, item.funding_rate === undefined ? "—" : (Number(item.funding_rate) * 100).toFixed(4) + "%"),
+      el("td", { class: "nowrap" }, tradeCell),
+      el("td", { class: "nowrap" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : "")), remove);
+  }));
+
+  const form = $("#alert-form"), problem = $("#alert-error");
+  problem.hidden = !settings.error;
+  if (settings.error) problem.textContent = t("alerts.error") + settings.error;
+  form.hidden = !settings.groups;
+  if (!settings.groups || alertDirty || form.contains(document.activeElement)) return;
   $("#alert-groups").replaceChildren(...settings.groups.map((group) => {
-    const move = group.latest_move_percent;
-    const now = move === null || move === undefined ? t("alerts.nodata")
-      : t("alerts.now") + " " + (move > 0 ? "+" : "") + Number(move).toFixed(2) + "%" + (group.would_alert_at_this_level ? " · " + t("alerts.would") : "");
-    return el("label", { class: "row" }, el("span", { class: "mono nowrap" }, group.group), " ",
-      el("input", { type: "number", min: "0.05", max: "50", step: "0.05", value: String(group.threshold_percent), "data-group": group.group,
-                    "aria-label": group.group + " " + t("alerts.threshold") }), " ", el("span", { class: "fine" }, t("alerts.threshold") + " · " + now));
+    const reading = byId["composite|" + group.group] || {}, move = group.latest_move_percent;
+    const moved = move === null || move === undefined ? t("alerts.nodata")
+      : (move > 0 ? "+" : "") + Number(move).toFixed(2) + "%" + (group.latest_age_seconds === null || group.latest_age_seconds === undefined ? "" : " · " + age(group.latest_age_seconds) + " " + t("ext.ago"));
+    const venues = reading.venues_used === undefined ? group.members.length + " " + t("grp.listed")
+      : t("grp.used", { n: String(reading.venues_used), x: String(reading.venues_excluded) }) + (reading.inconsistent ? " · " + t("ext.inconsistent") : "");
+    const verdict = move === null || move === undefined ? "—" : !group.alerts_apply_now ? t("grp.outside")
+      : group.would_alert_at_this_level ? t("alerts.would") : t("grp.quiet");
+    return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, group.group, el("br"), el("span", { class: "fine" }, t("grp." + group.kind))),
+      el("td", { class: "mono nowrap" }, moved), el("td", { title: group.members.join(" ") }, venues),
+      el("td", null, el("input", { type: "number", min: "0.05", max: "50", step: "0.05", value: String(group.threshold_percent), "data-group": group.group,
+                                   "aria-label": group.group + " " + t("alerts.threshold") })),
+      el("td", null, verdict), el("td", null, button("×", "ghost", () => externalAction("alert-group-remove", { name: group.group }))));
   }));
   $("#alert-when").value = settings.when;
   $("#alert-enabled").checked = settings.enabled;
 }
-async function saveAlertSettings(event) {
-  event.preventDefault();
+async function externalAction(action, body, done) {
   if (busy) return;
   busy = true;
+  let result;
+  try { result = await api("/api/act/" + action, body); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+  const saved = result.status === "EXTERNAL_SETTINGS_SAVED" || result.status === "ALERT_SETTINGS_SAVED";
+  $(action === "alert-settings" ? "#alert-answer" : "#external-answer").textContent = saved ? t("alerts.saved") : t("alerts.failed") + (result.reason || result.status);
+  if (saved) { alertDirty = false; if (done) done(); }
+  await refresh();
+}
+function saveAlertSettings(event) {
+  event.preventDefault();
   const thresholds = {};
   for (const input of document.querySelectorAll("#alert-groups input")) thresholds[input.dataset.group] = Number(input.value);
-  let result;
-  try {
-    result = await api("/api/act/alert-settings", { thresholds, when: $("#alert-when").value, enabled: $("#alert-enabled").checked });
-  } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
-  const saved = result.status === "ALERT_SETTINGS_SAVED";
-  $("#alert-answer").textContent = saved ? t("alerts.saved") : t("alerts.failed") + (result.reason || result.status);
-  if (saved) alertDirty = false;
-  await refresh();
+  if (document.activeElement) document.activeElement.blur();          // so that the saved values are shown again
+  externalAction("alert-settings", { thresholds, when: $("#alert-when").value, enabled: $("#alert-enabled").checked });
+}
+function addGroup(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target).entries());
+  externalAction("alert-group-add", { name: data.name.trim().toUpperCase(), kind: data.kind, move_percent: Number(data.move_percent),
+                                      members: data.members.split(/[\s,]+/).filter(Boolean) }, () => event.target.reset());
+}
+function addWatched(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target).entries());
+  const body = { id: data.id.trim() };
+  if (data.source) body.source = data.source;
+  externalAction("watch-add", body, () => event.target.reset());
 }
 function _unknown(status) {
   return ["SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED"].includes(status);
@@ -402,6 +442,7 @@ function start() {
     language = language === "zh" ? "en" : "zh";
     try { localStorage.setItem("levyquant.uiLanguage", language); } catch (error) { /* not saved */ }
     applyLanguage();
+    showFields();                                         // the labels that depend on the instrument are set again
   });
   $("#theme").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
@@ -409,14 +450,20 @@ function start() {
     try { localStorage.setItem("levyquant.uiTheme", next); } catch (error) { /* not saved */ }
   });
   $('#ticket [name="order_type"]').addEventListener("input", showFields);
+  $('#ticket [name="instrument_type"]').addEventListener("input", showFields);
   $("#alert-form").addEventListener("submit", saveAlertSettings);
-$("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
+  $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
+  $("#group-form").addEventListener("submit", addGroup);
+  $("#watch-form").addEventListener("submit", addWatched);
 $("#ticket").addEventListener("submit", (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData($("#ticket")).entries());
-    const type = data.order_type;
+    const option = data.instrument_type === "OPTION";
+    const type = option ? "LIMIT" : data.order_type;       // a disabled select is not in the form data
     const ticket = { symbol: data.symbol.trim().toUpperCase(), side: data.side, quantity: Number(data.quantity), order_type: type,
                      max_notional: data.max_notional.trim() };
+    // The system knows two option actions: a buy opens, a sell closes what it bought.
+    if (option) Object.assign(ticket, { instrument_type: "OPTION", open_close: data.side === "BUY" ? "OPEN" : "CLOSE" });
     for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset"]) {
       const label = $(`#ticket [name="${name}"]`).closest("label");
       if (label.dataset.for.split(" ").includes(type) && data[name].trim() !== "") ticket[name] = data[name].trim();

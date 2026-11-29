@@ -343,3 +343,42 @@ def describe(runtime_dir, *, now):
             "inconsistent_points": rules["inconsistent_points"], "max_trade_age_seconds": rules["max_trade_age_seconds"], "groups": groups,
             "settings_file": str(_folder(runtime_dir) / "alerts.json"), "orders_submitted": False,
             "note": "A change takes effect at the next snapshot. An alert already raised for this close is not raised again at the same level."}
+
+
+def add_group(runtime_dir, *, name, kind, move_percent, members):
+    """Add a group, or replace one of the same name. Its members are added to the watchlist so that they are read.
+
+    Members must be perpetual or token codes the reader knows; each names its own venue.
+    """
+    import re
+    from .external_markets import source_of
+    from .external_store import change_watchlist
+    load_rules(runtime_dir)
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Z][A-Z0-9]{0,19}", name) or kind not in ("index", "stock"):
+        raise ExternalDataError("INVALID_ALERT_GROUP")
+    members = list(members) if isinstance(members, (list, tuple)) else None
+    if not members or len(members) > 12 or len(set(members)) != len(members) or any(source_of(member) is None for member in members):
+        raise ExternalDataError("INVALID_ALERT_GROUP_MEMBERS")
+    path = _folder(runtime_dir) / "alerts.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    taken = {member for other, group in value["groups"].items() if other != name for member in group["members"]}
+    if taken & set(members):
+        raise ExternalDataError("MEMBER_ALREADY_IN_ANOTHER_GROUP")
+    value["groups"][name] = {"kind": kind, "move_percent": _between(move_percent, 0.05, 50), "members": members}
+    if len(value["groups"]) > 40:
+        raise ExternalDataError("INVALID_ALERT_RULES")
+    change_watchlist(runtime_dir, add=[(None, member) for member in members])      # first: a group nobody reads would be silent
+    _write(path, value)
+    return load_rules(runtime_dir)
+
+
+def remove_group(runtime_dir, name):
+    """Remove a group. Its members stay in the watchlist and go on being recorded."""
+    load_rules(runtime_dir)
+    path = _folder(runtime_dir) / "alerts.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if name not in value["groups"]:
+        raise ExternalDataError("UNKNOWN_ALERT_GROUP")
+    del value["groups"][name]
+    _write(path, value)
+    return load_rules(runtime_dir)
