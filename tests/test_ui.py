@@ -225,3 +225,109 @@ def test_the_panel_can_record_an_option_ticket_with_the_same_checks_as_the_comma
         assert broker.writes() == []
     with system(tmp_path / "b", policy=limits(options=None), max_contracts=0) as (runtime, adapter, broker, session, clock):
         assert act(runtime, "ticket", {"ticket": BUY}) == {"status": "REJECTED", "reason": "OPTION_LIMITS_REQUIRED"}
+
+
+# ---- limits: changed on the panel or by the command, never by hand-editing JSON ---------------------------
+
+def _limits(tmp_path):
+    path = tmp_path / "limits.json"
+    path.write_text(json.dumps({"strategy_id": "rth_momentum6", "max_quantity_per_order": 1, "max_notional_per_order": "1000",
+                                "max_working_orders": 1, "flatten_before_close": False, "order_quantity": 1, "max_daily_loss": "50"}), encoding="utf-8")
+    return path
+
+
+def test_the_five_numbers_of_the_limits_file_can_be_changed_and_a_bad_change_leaves_the_file_alone(tmp_path):
+    from trading_system import limits_file
+    path = _limits(tmp_path)
+    saved = limits_file.change(path, {"max_quantity_per_order": 3, "max_notional_per_order": " 2500 ", "max_daily_loss": ""})
+    assert saved["max_quantity_per_order"] == 3 and saved["max_notional_per_order"] == "2500" and "max_daily_loss" not in saved
+    assert limits_file.load(path).flatten_before_close is False and json.loads(path.read_text(encoding="utf-8"))["strategy_id"] == "rth_momentum6"
+    before = path.read_bytes()
+    for updates, code in (({"allow_short": True}, "UNKNOWN_LIMIT"), ({"stop_child": "MARKET"}, "UNKNOWN_LIMIT"), ({}, "UNKNOWN_LIMIT"), ("x", "UNKNOWN_LIMIT"),
+                          ({"max_quantity_per_order": "3"}, "LIMIT_MUST_BE_A_WHOLE_NUMBER"), ({"max_quantity_per_order": 0}, "INVALID_POLICY_QUANTITY"),
+                          ({"order_quantity": 9}, "INVALID_POLICY_QUANTITY"), ({"max_notional_per_order": 5}, "LIMIT_MUST_BE_AN_AMOUNT"),
+                          ({"max_notional_per_order": "-5"}, "INVALID_POLICY_NOTIONAL"), ({"max_daily_loss": "abc"}, "INVALID_DAILY_LOSS_LIMIT"),
+                          ({"max_working_orders": 1000}, "INVALID_POLICY_WORKING_ORDERS")):
+        with pytest.raises(limits_file.LimitsError) as refused:
+            limits_file.change(path, updates)
+        assert refused.value.code == code, updates
+    assert path.read_bytes() == before and not path.with_name("limits.json.tmp").exists()
+    for bad, code in ((b"not json", "LIMITS_FILE_NOT_JSON"), (b"[1]", "LIMITS_FILE_NOT_JSON"), (b'{"leverage": 2}', "INVALID_POLICY_FIELDS")):
+        path.write_bytes(bad)
+        with pytest.raises(limits_file.LimitsError) as refused:
+            limits_file.change(path, {"max_quantity_per_order": 2})
+        assert refused.value.code == code and path.read_bytes() == bad            # an invalid file is never patched blind
+    with pytest.raises(limits_file.LimitsError):
+        limits_file.load(tmp_path / "missing.json")
+    assert limits_file.parse_assignments(["max_quantity_per_order=2", "max_daily_loss=", "max_notional_per_order=300"]) == {
+        "max_quantity_per_order": 2, "max_daily_loss": "", "max_notional_per_order": "300"}
+    for items in (["allow_short=true"], ["max_quantity_per_order"], ["max_quantity_per_order=two"]):
+        with pytest.raises(limits_file.LimitsError):
+            limits_file.parse_assignments(items)
+
+
+def test_the_panel_changes_the_limits_file_it_was_started_with_and_only_that(tmp_path):
+    path = _limits(tmp_path)
+    with opener(tmp_path)() as runtime:
+        assert ui.snapshot(runtime)["limits_editable"] is False and ui.snapshot(runtime, limits_editable=True)["limits_editable"] is True
+        assert ui.act(runtime, "limits-change", {"limits": {"max_quantity_per_order": 2}}) == {"status": "REJECTED", "reason": "NO_LIMITS_FILE"}
+        saved = ui.act(runtime, "limits-change", {"limits": {"max_quantity_per_order": 2, "max_daily_loss": "75"}}, limits_path=path)
+        assert saved["status"] == "LIMITS_SAVED" and saved["limits"]["max_quantity_per_order"] == 2 and "restart" in saved["note"]
+        assert ui.act(runtime, "limits-change", {"limits": {"allow_short": True}}, limits_path=path) == {"status": "REJECTED", "reason": "UNKNOWN_LIMIT"}
+        assert ui.act(runtime, "limits-change", {"limits": {"max_quantity_per_order": 2}, "path": "C:/other.json"}, limits_path=path)["reason"] == "INVALID_REQUEST"
+        kinds = [row[0] for row in runtime.db.execute("SELECT kind FROM audit")]
+        assert kinds.count("LIMITS_FILE_CHANGED") == 1
+        assert runtime.policy()["mode"] == "CONFIRM_BEFORE_SEND"                 # the mode is not a limit and did not move
+    assert json.loads(path.read_text(encoding="utf-8"))["max_daily_loss"] == "75"
+
+
+def test_the_limits_command_shows_and_changes_the_file(tmp_path, capsys):
+    from trading_system import cli
+    path = _limits(tmp_path)
+    assert cli.main(["--policy", str(path), "limits"]) == 0
+    assert json.loads(capsys.readouterr().out)["limits"]["max_daily_loss"] == "50"
+    assert cli.main(["--policy", str(path), "limits", "--set", "max_quantity_per_order=2", "max_notional_per_order=1500"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["status"] == "LIMITS_SAVED" and answer["limits"]["max_notional_per_order"] == "1500" and answer["orders_submitted"] is False
+    assert cli.main(["--policy", str(path), "limits", "--set", "allow_short=true"]) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "REJECTED", "reason": "UNKNOWN_LIMIT", "orders_submitted": False}
+    assert cli.main(["--policy", str(tmp_path / "missing.json"), "limits"]) == 1
+
+
+# ---- one at a time -------------------------------------------------------------------------------------
+
+def test_a_second_holder_of_a_lock_is_refused_until_the_first_lets_go(tmp_path):
+    from trading_system import single
+    first = single.hold(tmp_path / "deep" / "collector.lock")
+    with pytest.raises(single.AlreadyRunning):
+        single.hold(tmp_path / "deep" / "collector.lock")
+    first.close()
+    first.close()                                                         # closing twice is harmless
+    with single.hold(tmp_path / "deep" / "collector.lock"):
+        with pytest.raises(single.AlreadyRunning):
+            single.hold(tmp_path / "deep" / "collector.lock")
+
+
+def test_a_second_panel_on_the_same_port_is_refused_with_a_plain_message(monkeypatch):
+    for name in ("connect", "connect_ex"):
+        monkeypatch.undo()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    first = ui.PanelHTTPServer(("127.0.0.1", port), ui.make_handler(lambda: None, TOKEN, port))
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            ui.serve(lambda: None, port=port, token=TOKEN)
+    finally:
+        first.server_close()
+
+
+def test_a_second_collector_for_the_same_folder_is_refused(tmp_path, capsys):
+    from trading_system import cli, single
+    held = single.hold(tmp_path / "external" / "collector.lock")
+    try:
+        assert cli.main(["--runtime-dir", str(tmp_path), "ext-snapshot", "--every", "300"]) == 1
+        answer = json.loads(capsys.readouterr().out)
+        assert answer["status"] == "FAILED" and "already running" in answer["reason"]
+    finally:
+        held.close()

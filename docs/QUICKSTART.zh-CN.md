@@ -69,6 +69,7 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | 看持仓和盈亏 | `& $py -m trading_system --runtime-dir $run positions` |
 | 记一条研究想法 | `& $py -m trading_system --runtime-dir $run idea --symbol NVDA --direction LONG --thesis "……" --source manual --valid-until 2026-12-15` |
 | 列出想法，或读入一个想法文件 | `& $py -m trading_system --runtime-dir $run ideas` · `... idea-import C:\path\to\ideas.json` |
+| 看或改限额 | `& $py -m trading_system limits` · `... limits --set max_quantity_per_order=2` |
 | 给手机发测试消息 | `& $py -m trading_system notify-test` |
 
 ## 六、开始模拟交易之前
@@ -90,6 +91,8 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | 手机没收到提醒 | 涨跌没到阈值是最常见的原因。面板"其他市场"里能看到现在离阈值多远 |
 | Telegram 发了话没回复 | 采集窗口没开；或消息不是从你自己的私聊发的 |
 | 面板打不开 | `start-panel.bat` 的窗口被关了 |
+| 提示“已经有一个采集程序在运行”或“已经有一个面板在运行” | 已经开着一个了，可能在别的窗口或终端标签里。用那一个，或先把它关掉 |
+| 采集窗口开着，Telegram 却没有回复 | 同时开了两个采集程序，互相取走了对方的消息。全部关掉，只开一个 |
 | 读数旁边写着"已过时" | 采集窗口没开，面板显示的是上一次存下来的读数 |
 | 某家平台标着"太久，不参与合成" | 那家最后一笔成交超过五分钟，系统没有用它 |
 

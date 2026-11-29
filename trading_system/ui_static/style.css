@@ -189,3 +189,6 @@ button.langswitch span { padding: 4px 10px; border-radius: 999px; font-size: 12.
 button.langswitch[aria-checked="false"] span[data-lang="en"], button.langswitch[aria-checked="true"] span[data-lang="zh"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { button.langswitch span { transition: none; } }
 #ideas .controls input[name=entry], #ideas .controls input[name=stop], #ideas .controls input[name=target] { width: 110px; }
+#limits-edit { margin-top: 12px; }
+#limits-edit summary { cursor: pointer; }
+#limits-edit .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }

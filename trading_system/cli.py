@@ -79,6 +79,12 @@ def parser():
                         ("target", "The price the source expects")):
         idea.add_argument("--" + level, dest="idea_" + level, help=text + ". Shown with the idea; never an order")
     commands.add_parser("ideas", help="List recorded ideas")
+    limits = commands.add_parser("limits", help="Show your limits file, or change its numbers without editing JSON. The file is the one given "
+                                                "with --policy, or %%LOCALAPPDATA%%\\TradingSystem\\limits.json. A running watch loop keeps "
+                                                "its old limits until restarted")
+    limits.add_argument("--set", dest="limit_set", nargs="+", metavar="NAME=VALUE",
+                        help="max_quantity_per_order, max_notional_per_order, max_working_orders, order_quantity, max_daily_loss "
+                             "(max_daily_loss= with nothing after it removes the daily loss stop)")
     for name, text in (("idea-dismiss", "Set an idea aside"), ("idea-take", "Mark an idea as taken up. This records that and nothing else")):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("idea_id")
@@ -245,6 +251,22 @@ def main(argv=None):
         value.update(settings_file=str(path) if path else None, orders_submitted=False)
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] != "FAILED" else 1
+    if args.command == "limits":
+        from trading_system import limits_file
+        try:
+            path = Path(args.policy) if args.policy else limits_file.default_path()
+            if path is None:
+                raise limits_file.LimitsError("NO_LIMITS_FILE")
+            if args.limit_set:
+                saved = limits_file.change(path, limits_file.parse_assignments(args.limit_set))
+                value = {"status": "LIMITS_SAVED", "limits": saved, "note": limits_file.RESTART_NOTE}
+            else:
+                value = {"status": "LIMITS", "limits": limits_file.load(path).to_dict()}
+            value.update(orders_submitted=False)
+        except limits_file.LimitsError as error:
+            value = {"status": "REJECTED", "reason": error.code, "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+        return 0 if value["status"] != "REJECTED" else 1
     if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot", "ext-alerts", "ext-watch"):
         from trading_system import external_store
         try:
@@ -285,10 +307,18 @@ def main(argv=None):
                     value = external_store.download_history(folder, source=args.source, identifier=args.external_id,
                                                             interval=args.interval, days=args.days)
                 elif args.every is not None:
-                    listen = None
+                    from trading_system import single
+                    try:
+                        collector_lock = single.hold(folder / "external" / "collector.lock")
+                    except single.AlreadyRunning:
+                        raise RuntimeError("A collector is already running for this folder. Use that one, or close its window first.") from None
+                    listen = listener_lock = None
                     try:
                         from trading_system import notify, telegram_commands
                         settings = notify.load_settings()
+                        if settings is not None:
+                            # One listener per bot: two would take each other's messages and the owner would get no answer.
+                            listener_lock = single.hold(Path(notify.settings_path()).with_name("telegram-listener.lock"))
                         if settings is not None:
                             from trading_system import phone_view
                             listen = lambda seconds: telegram_commands.listen(folder, seconds, settings=settings,
@@ -375,7 +405,20 @@ def main(argv=None):
                 raise RuntimeError("There is no journal in this runtime folder. Run status or watch there first, then start the panel.")
             with runtime_type(quiet):            # fail now, with a clear message, if the runtime folder is not usable
                 pass
-            value = serve(lambda: runtime_type(quiet), port=args.port, ready=ready)
+            limits_path = Path(args.policy) if args.policy else None
+
+            def open_panel_runtime():
+                # The limits file is read again for each request, so a change made here or by the `limits` command shows at once.
+                current = quiet
+                if limits_path is not None:
+                    try:
+                        from dataclasses import replace
+                        from trading_system import limits_file
+                        current = replace(quiet, policy=limits_file.load(limits_path))
+                    except Exception:
+                        current = quiet                      # an unreadable file: keep the limits this panel started with
+                return runtime_type(current)
+            value = serve(open_panel_runtime, port=args.port, ready=ready, limits_path=limits_path)
         except KeyboardInterrupt:
             value = {"status": "STOPPED"}
         except Exception as error:

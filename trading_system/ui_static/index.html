@@ -105,6 +105,21 @@
       <section class="panel" id="limits">
         <h2 data-i18n="limits.title">Limits in force</h2>
         <div id="limits-body"></div>
+        <details id="limits-edit" hidden>
+          <summary data-i18n="limits.change">Change the limits</summary>
+          <form id="limits-form" autocomplete="off">
+            <div class="grid">
+              <label><span data-i18n="limits.max_quantity_per_order">Most shares per order</span><input name="max_quantity_per_order" type="number" min="1" step="1"></label>
+              <label><span data-i18n="limits.max_notional_per_order">Most USD per buy order</span><input name="max_notional_per_order" type="text" inputmode="decimal"></label>
+              <label><span data-i18n="limits.max_working_orders">Working buy orders at once</span><input name="max_working_orders" type="number" min="1" step="1"></label>
+              <label><span data-i18n="limits.order_quantity">Shares the strategy trades</span><input name="order_quantity" type="number" min="1" step="1"></label>
+              <label><span data-i18n="limits.max_daily_loss_edit">Stop new buys after losing (USD a day; empty for none)</span><input name="max_daily_loss" type="text" inputmode="decimal"></label>
+            </div>
+            <p class="actions"><button type="submit" data-i18n="limits.save">Save the limits</button></p>
+          </form>
+          <p class="fine" data-i18n="limits.restart">Saved to your limits file and used by this panel at once. A watch loop that is already running keeps its old limits until you restart it.</p>
+          <p class="fine" id="limits-answer" aria-live="polite"></p>
+        </details>
       </section>
 
       <section class="panel" id="book">

@@ -200,6 +200,8 @@ There are no default limits for tickets. Put your own numbers in a JSON file out
  "max_working_orders": 1, "flatten_before_close": false, "order_quantity": 1}
 ```
 
+You do not have to edit the file by hand afterwards: `limits` shows it, `limits --set max_quantity_per_order=2 max_daily_loss=75` changes it (checked first; a refused change leaves the file as it was), and the panel has the same under "Change the limits". A watch loop that is already running keeps its old limits until you restart it.
+
 `order_quantity` is how many shares the strategy trades each time. `flatten_before_close` must be `false` for now. Without a limits file the program trades one share with a 1000 USD limit and takes no tickets.
 
 ### 2. Start the watch loop
@@ -294,7 +296,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1423 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1429 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

@@ -37,7 +37,18 @@ def panel_config(config):
     return replace(config, automation_mode=None, execution_environment=None, account_scope=None, paper_account_id=None)
 
 
-def snapshot(runtime):
+class PanelHTTPServer(ThreadingHTTPServer):
+    """One panel per port. Windows would otherwise let a second process bind the same address and take turns answering."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def snapshot(runtime, *, limits_editable=False):
     """Everything the page shows. Journal reads only; no account number, no amounts from the broker."""
     from .cli_paper_exec import acceptance_recorded
     status = runtime.status()
@@ -76,7 +87,7 @@ def snapshot(runtime):
             "unknown_outcomes": status["unresolved_intents"], "working_orders": working,
             "tickets": runtime.desk.list(limit=50),
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
-            "limits": limits, "symbols": list(runtime.symbols),
+            "limits": limits, "limits_editable": bool(limits_editable), "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
             "ideas": _ideas(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
@@ -99,12 +110,29 @@ def _notices_configured():
         return False
 
 
-def act(runtime, action, body):
+def act(runtime, action, body, *, limits_path=None):
     """One command. Each is journal-only, exactly like its command-line twin."""
     try:
+        if action == "limits-change":
+            return _change_limits(runtime, body, limits_path)
         return _act(runtime, action, body)
     except Exception as error:                  # for example an id that is not in the journal
         return {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:240]}
+
+
+def _change_limits(runtime, body, limits_path):
+    """The same five numbers the `limits` command changes, in the file this panel was started with."""
+    from . import limits_file
+    if limits_path is None:
+        return {"status": "REJECTED", "reason": "NO_LIMITS_FILE"}
+    if not isinstance(body, dict) or set(body) != {"limits"}:
+        return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+    try:
+        saved = limits_file.change(limits_path, body["limits"])
+    except limits_file.LimitsError as error:
+        return {"status": "REJECTED", "reason": error.code}
+    runtime._audit("LIMITS_FILE_CHANGED", {name: saved.get(name) for name in limits_file.EDITABLE})
+    return {"status": "LIMITS_SAVED", "limits": saved, "note": limits_file.RESTART_NOTE}
 
 
 def _act(runtime, action, body):
@@ -194,7 +222,7 @@ def _without_policy(result):
     return {key: value for key, value in result.items() if key != "policy"} if isinstance(result, dict) else result
 
 
-def make_handler(open_runtime, token, port):
+def make_handler(open_runtime, token, port, limits_path=None):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {"http://" + host for host in hosts}
 
@@ -248,7 +276,7 @@ def make_handler(open_runtime, token, port):
             if path == "/api/state":
                 if not self._authorised():
                     return self._send(403, {"status": "REJECTED", "reason": "TOKEN_REQUIRED"})
-                return self._send(*self._run(snapshot))
+                return self._send(*self._run(lambda runtime: snapshot(runtime, limits_editable=limits_path is not None)))
             return self._send(404, {"status": "REJECTED", "reason": "NOT_FOUND"})
 
         def do_POST(self):
@@ -267,18 +295,21 @@ def make_handler(open_runtime, token, port):
             except (ValueError, UnicodeDecodeError, RecursionError, OSError):
                 return self._send(400, {"status": "REJECTED", "reason": "INVALID_REQUEST"})
             action = path[len("/api/act/"):]
-            return self._send(*self._run(lambda runtime: act(runtime, action, body)))
+            return self._send(*self._run(lambda runtime: act(runtime, action, body, limits_path=limits_path)))
 
     return Handler
 
 
-def serve(open_runtime, *, port=8766, token=None, ready=None):
+def serve(open_runtime, *, port=8766, token=None, ready=None, limits_path=None):
     """Serve the panel on 127.0.0.1 until interrupted. ``open_runtime`` returns a fresh runtime as a context manager."""
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("The panel port must be between 1024 and 65535.")
     token = token or secrets.token_urlsafe(32)
     # One thread per request, so a stalled connection cannot freeze the panel. Each request opens its own ledger connection.
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(open_runtime, token, port))    # never 0.0.0.0
+    try:
+        server = PanelHTTPServer(("127.0.0.1", port), make_handler(open_runtime, token, port, limits_path))    # never 0.0.0.0
+    except OSError:
+        raise RuntimeError(f"A panel is already running at http://127.0.0.1:{port}/ . Use that one, or close its window first.") from None
     server.daemon_threads = True
     address = f"http://127.0.0.1:{port}/"
     if ready is not None:

@@ -69,6 +69,7 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | See positions and result | `& $py -m trading_system --runtime-dir $run positions` |
 | Record a research idea | `& $py -m trading_system --runtime-dir $run idea --symbol NVDA --direction LONG --thesis "..." --source manual --valid-until 2026-12-15` |
 | List ideas, or read a file of them | `& $py -m trading_system --runtime-dir $run ideas` · `... idea-import C:\path\to\ideas.json` |
+| See or change your limits | `& $py -m trading_system limits` · `... limits --set max_quantity_per_order=2` |
 | Send a test message to the phone | `& $py -m trading_system notify-test` |
 
 ## 6. Before paper trading starts
@@ -90,6 +91,8 @@ You also write a limits file: shares per order, dollars per order, the most you 
 | No alert on the phone | Most often the move has not reached the threshold. "Other markets" on the panel shows how far it is |
 | No answer on Telegram | The collector window is not open, or the message did not come from your own private chat |
 | The panel does not open | The `start-panel.bat` window was closed |
+| "A collector is already running" or "A panel is already running" | One is open already, perhaps in another window or terminal tab. Use that one, or close it first |
+| No answer on Telegram although the collector is open | Two collectors were running and took each other's messages. Close all of them and start one |
 | A reading is marked "stale" | The collector window is not open; the panel shows the last saved reading |
 | A venue is marked "too old, not used in a group" | Its last trade is more than five minutes old, so it was left out |
 

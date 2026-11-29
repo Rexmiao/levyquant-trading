@@ -29,7 +29,9 @@ const ZH = {
   "limits.title": "生效中的限额", "limits.none": "这个面板启动时没有带限额文件，所以不能记录票据。用 --policy 指定你的限额文件后重新启动面板。",
   "limits.max_quantity_per_order": "每单最多股数", "limits.max_notional_per_order": "每张买单最多美元",
   "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
-  "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码",
+  "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码", "limits.max_daily_loss": "当日亏损上限（美元）", "limits.max_daily_loss_edit": "当日亏损到这个数就停止新买入（美元；留空为不设）",
+  "limits.change": "修改限额", "limits.save": "保存限额", "limits.saved": "已保存。",
+  "limits.restart": "保存到你的限额文件，这个面板立刻按新数字执行。已经在运行的盯盘循环要重启后才会用新限额。",
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
   "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
@@ -85,7 +87,7 @@ const EN = {
   "limits.none": "This panel was started without a limits file, so it cannot record tickets. Restart it with --policy pointing at your limits file.",
   "limits.max_quantity_per_order": "Most shares per order", "limits.max_notional_per_order": "Most USD per buy order",
   "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
-  "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages",
+  "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages", "limits.saved": "Saved.", "limits.max_daily_loss": "Daily loss stop (USD)",
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
@@ -323,12 +325,18 @@ function render() {
   if (!state.limits) {
     limits.replaceChildren(el("p", { class: "empty" }, t("limits.none")));
   } else {
-    const rows = ["strategy_id", "max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "stop_child"]
-      .map((name) => el("tr", null, el("th", { scope: "row" }, t("limits." + name)), el("td", { class: "mono" }, String(state.limits[name]))));
+    const rows = ["strategy_id", "max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss", "stop_child"]
+      .map((name) => el("tr", null, el("th", { scope: "row" }, t("limits." + name)), el("td", { class: "mono" }, String(state.limits[name] ?? "—"))));
     rows.push(el("tr", null, el("th", { scope: "row" }, t("limits.symbols")), el("td", { class: "mono" }, state.symbols.join(", "))));
     limits.replaceChildren(el("table", null, el("tbody", null, ...rows)));
   }
   $("#ticket button[type=submit]").disabled = !state.limits;
+  // The form to change them, when this panel was started with a limits file. It is filled once, then left to the person.
+  const edit = $("#limits-edit");
+  edit.hidden = !(state.limits && state.limits_editable);
+  if (!edit.hidden && !limitsDirty) {
+    for (const name of LIMIT_FIELDS) $("#limits-form").elements[name].value = state.limits[name] ?? "";
+  }
 
   const book = $("#book-body"), held = state.book || {};
   if (held.error) {
@@ -371,6 +379,22 @@ function render() {
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
 const RESEARCH_SITE = "https://research.levyquant.ai/";
+const LIMIT_FIELDS = ["max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss"];
+let limitsDirty = false;
+async function saveLimits(event) {
+  event.preventDefault();
+  if (busy) return;
+  const form = event.target.elements;
+  const limits = { max_notional_per_order: form.max_notional_per_order.value.trim(), max_daily_loss: form.max_daily_loss.value.trim() };
+  for (const name of ["max_quantity_per_order", "max_working_orders", "order_quantity"]) limits[name] = Number(form[name].value);
+  busy = true;
+  let result;
+  try { result = await api("/api/act/limits-change", { limits }); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+  const saved = result.status === "LIMITS_SAVED";
+  $("#limits-answer").textContent = saved ? t("limits.saved") : t("alerts.failed") + (result.reason || result.status);
+  if (saved) limitsDirty = false;
+  await refresh();
+}
 let ideaForTicket = null;
 function renderIdeas(ideas) {
   $("#idea-empty").hidden = ideas.length > 0;
@@ -542,6 +566,8 @@ function start() {
   $("#alert-form").addEventListener("submit", saveAlertSettings);
   $("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
   $("#idea-form").addEventListener("submit", addIdea);
+  $("#limits-form").addEventListener("submit", saveLimits);
+  $("#limits-form").addEventListener("input", () => { limitsDirty = true; $("#limits-answer").textContent = ""; });
   $("#group-form").addEventListener("submit", addGroup);
   $("#notify-test").addEventListener("click", async () => {
     if (busy) return;
