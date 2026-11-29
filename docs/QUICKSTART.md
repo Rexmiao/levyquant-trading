@@ -46,8 +46,10 @@ From the phone you can read, and change reminders. You cannot place or confirm a
 
 ## 4. Which notices you get
 
-- **With sound**: an order with an unknown outcome, the daily loss limit reached, a stop that is not protecting, the watch loop stopping, a group moving past your threshold at the weekend.
-- **Silent**: an order sent, a fill, the day's result.
+- **With sound**: an order with an unknown outcome, the daily loss limit reached, a stop that is not protecting, the watch loop stopping (also when it was killed or the computer froze: the collector notices within a few minutes), a group moving past your threshold at the weekend.
+- **Silent**: a brief in the hour before the open, an order sent, a fill, the day's result.
+
+To have the collector start by itself when you sign in to Windows, double-click `scripts\autostart-on.bat` once; `autostart-off.bat` undoes it.
 
 A muted phone shows a banner and makes no sound.
 

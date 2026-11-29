@@ -187,7 +187,7 @@ def snapshot(runtime_dir, *, markets=None, send=None):
             "note": "Readings of other markets, not prices of the stocks themselves. Not a trading rule."}
 
 
-def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send=None, listen=None):
+def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send=None, listen=None, each_round=None):
     """Take a snapshot every ``every`` seconds until interrupted (or for ``rounds`` rounds)."""
     if type(every) is not int or not MIN_SECONDS_BETWEEN_SNAPSHOTS <= every <= 86400:
         raise ExternalDataError("INVALID_COLLECT_INTERVAL")
@@ -200,6 +200,11 @@ def collect(runtime_dir, *, every, rounds=None, markets=None, sleeper=None, send
             done += 1
             print(json.dumps({"round": done, "observed_at": last["observed_at"], "read": last["read"], "failed": len(last["failed"]),
                               "alerts": len(last["alerts"]["alerts"]), "alert_check": last["alerts"]["status"]}), flush=True)
+            if each_round is not None:
+                try:
+                    each_round()                             # side jobs of the collector; a failure there never stops the readings
+                except Exception as error:
+                    print(json.dumps({"round": done, "side_job_failed": type(error).__name__}), flush=True)
             if rounds is None or done < rounds:
                 sleeper(every)
     except KeyboardInterrupt:

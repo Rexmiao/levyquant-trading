@@ -181,6 +181,28 @@ def parser():
     return result
 
 
+def _collector_side_jobs(folder):
+    """What the collector does after each round beside its readings, or None when phone notices are not set up."""
+    try:
+        from trading_system import companion, notify, phone_view, telegram_commands
+        settings = notify.load_settings()
+    except Exception:
+        return None
+    if settings is None:
+        return None
+    push = lambda text, urgent: notify.send(settings, text, urgent=urgent)
+
+    def side_jobs():
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        companion.watchdog(folder, now=now, send=push)
+        companion.morning_brief(folder, now=now, send=push, sections=[
+            lambda: phone_view.text(folder, "system"), lambda: phone_view.text(folder, "positions"),
+            lambda: phone_view.text(folder, "tickets"), lambda: phone_view.text(folder, "ideas"),
+            lambda: telegram_commands.describe(folder, now)])
+    return side_jobs
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     if args.command == "doctor":
@@ -325,7 +347,8 @@ def main(argv=None):
                                                                              view=lambda what: phone_view.text(folder, what))
                     except Exception:
                         listen = None                        # notices are not set up, or their settings cannot be read: just wait
-                    value = external_store.collect(folder, every=args.every, send=external_store._telegram(), listen=listen)
+                    value = external_store.collect(folder, every=args.every, send=external_store._telegram(), listen=listen,
+                                                   each_round=_collector_side_jobs(folder))
                 else:
                     value = external_store.snapshot(folder, send=external_store._telegram())
         except Exception as error:
