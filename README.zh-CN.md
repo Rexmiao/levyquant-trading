@@ -309,6 +309,13 @@ $common = @('--runtime-dir', $env:TRADING_RUNTIME_DIR, '--paper-cli', $cli, '--p
 - [研究想法](docs/IDEAS.zh-CN.md)：研究工具要写的格式，以及想法为什么不可能自己变成订单。
 - [信号协议](specs/signal.schema.json)：信号消息的字段和单位。
 
+## 相关项目
+
+- [Lévy Quant 总站](https://levyquant.ai/)：所有项目的入口，其中有[投研](https://levyquant.ai/#invest)一栏。
+- [研究台](https://research.levyquant.ai/)与[财报与行业研究](https://github.com/Rexmiao/equity-research)：只供阅读的研究笔记，不向本系统提供信号，也不下单。
+- [Alpha Trading Lab](https://github.com/Rexmiao/alpha-trading-lab)：量化研究，见其[研究目录](https://github.com/Rexmiao/alpha-trading-lab/blob/main/docs/research/README.md)。
+- [Lévy Quant 日报](https://daily.levyquant.ai/)：中英双语晨报。
+
 ## 许可证
 
 [MIT](LICENSE)。执行核心的一部分取自同一作者的 Alpha Trading Lab 项目，来源提交和文件哈希记录在 [docs/REFERENCE_BASELINE.json](docs/REFERENCE_BASELINE.json)。第三方软件包沿用各自的许可证。

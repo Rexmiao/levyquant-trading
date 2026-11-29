@@ -311,6 +311,13 @@ Never commit or upload: the runtime folder, the ledger, market data, your limits
 
 Every document has an English and a Chinese version; the link at the top of each switches between them.
 
+## Related projects
+
+- [Lévy Quant hub](https://levyquant.ai/): all the projects in one place, including its [Investment Research](https://levyquant.ai/#invest) section.
+- [Research Desk](https://research.levyquant.ai/) and [Earnings and Sector Research](https://github.com/Rexmiao/equity-research): research notes for reading only. They do not feed this system and place no orders.
+- [Alpha Trading Lab](https://github.com/Rexmiao/alpha-trading-lab): quantitative research and its [research index](https://github.com/Rexmiao/alpha-trading-lab/blob/main/docs/research/README.md).
+- [Lévy Quant Daily Briefing](https://daily.levyquant.ai/): a bilingual morning briefing.
+
 ## License
 
 [MIT](LICENSE). Parts of the execution core were extracted from the same author's Alpha Trading Lab project; the source commit and file hashes are recorded in [docs/REFERENCE_BASELINE.json](docs/REFERENCE_BASELINE.json). Third-party packages keep their own licenses.
