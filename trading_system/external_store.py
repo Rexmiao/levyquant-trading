@@ -265,3 +265,41 @@ def _quietly(function, *args):
         return function(*args)
     except ExternalDataError:
         return []
+
+
+def latest_readings(runtime_dir, *, now, files=2):
+    """The newest saved reading of each instrument, from the last ``files`` daily files. Reads files only, never the network.
+
+    Each reading says how old it is. An instrument whose newest line is a
+    failure is shown as failed: an older good value is not put in its place.
+    """
+    folder = _folder(runtime_dir) / "snapshots"
+    try:
+        paths = sorted(path for path in folder.glob("*.jsonl") if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl", path.name))[-files:]
+    except OSError:
+        return []
+    newest = {}
+    for path in paths:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()[-5000:]
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
+            try:
+                row = json.loads(line)
+                key, seen = (row["source"], row["id"]), datetime.fromisoformat(row["observed_at"].replace("Z", "+00:00"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue                                     # a damaged line is skipped, not repaired
+            if isinstance(row["source"], str) and isinstance(row["id"], str) and (key not in newest or seen >= newest[key][0]):
+                newest[key] = (seen, row)
+    result = []
+    for (source, name), (seen, row) in sorted(newest.items()):
+        item = {"source": source, "id": name, "observed_at": row["observed_at"], "age_seconds": max(0, int((now - seen).total_seconds()))}
+        if "failed" in row:
+            item["failed"] = row["failed"]
+        else:
+            for key in ("price", "bid", "ask", "funding_rate", "open_interest", "volume_24h_usd", "question"):
+                if isinstance(row.get(key), (int, float, str)) and not isinstance(row.get(key), bool):
+                    item[key] = row[key]
+        result.append(item)
+    return result

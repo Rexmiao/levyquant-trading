@@ -155,3 +155,7 @@ pre.report { white-space: pre-wrap; font: 13px/1.6 var(--mono); background: var(
 .banner { background: var(--card); border-bottom: 1px solid var(--divider); padding: 8px 24px; font-size: 13px; color: var(--text-light); }
 #answer { margin-top: 14px; }
 @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+
+/* A symbol or a price is one word: it never breaks in the middle. The table scrolls sideways instead. */
+.nowrap { white-space: nowrap; }
+#external-body, #book-body { overflow-x: auto; }

@@ -28,6 +28,9 @@ const ZH = {
   "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
   "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码",
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
+  "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
+  "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
+  "ext.failed": "读取失败", "ext.old": "已过时", "ext.ago": "前", "ext.funding": "资金费率", "ext.volume": "24 小时成交",
   "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
   "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
   "book.cost": "成本", "book.average": "均价", "book.note": "只包含本系统自己的成交，不含费用，也不含手工建立的持仓。现价与浮动盈亏见每日结果。",
@@ -59,6 +62,9 @@ const EN = {
   "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
   "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages",
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
+  "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
+  "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "ext.failed": "read failed", "ext.old": "stale", "ext.ago": "ago", "ext.funding": "funding", "ext.volume": "24h volume",
   "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
   "book.error": "The recorded fills do not add up, so no book can be shown. This needs a person to look: ",
   "book.realized": "Realised in total", "book.today": "Realised today", "book.fills": "Fills", "book.shares": "shares", "book.contracts": "contracts (option)",
@@ -287,8 +293,8 @@ function render() {
       parts.push(el("p", { class: "empty" }, t("book.none")));
     } else {
       parts.push(el("table", null, el("tbody", null, ...held.positions.map((item) => el("tr", null,
-        el("th", { scope: "row", class: "mono" }, item.symbol),
-        el("td", { class: "mono" }, item.quantity + " " + t(item.instrument === "OPTION" ? "book.contracts" : "book.shares")),
+        el("th", { scope: "row", class: "mono nowrap" }, item.symbol),
+        el("td", { class: "mono nowrap" }, item.quantity + " " + t(item.instrument === "OPTION" ? "book.contracts" : "book.shares")),
         el("td", { class: "mono" }, t("book.cost") + " " + item.cost_usd + " USD · " + t("book.average") + " " + item.average_cost))))));
     }
     for (const item of held.expired_options || []) {
@@ -299,6 +305,21 @@ function render() {
       parts.push(el("p", { class: "fine" }, t("book.result") + " " + state.daily_result.date), el("pre", { class: "report" }, state.daily_result.text));
     }
     book.replaceChildren(...parts);
+  }
+
+  const outside = $("#external-body"), readings = state.external || [];
+  if (!readings.length) {
+    outside.replaceChildren(el("p", { class: "empty" }, t("ext.none")));
+  } else {
+    const age = (seconds) => seconds < 90 ? seconds + " s" : seconds < 5400 ? Math.round(seconds / 60) + " min" : Math.round(seconds / 3600) + " h";
+    outside.replaceChildren(el("table", null, el("tbody", null, ...readings.map((item) => {
+      const detail = item.failed ? t("ext.failed") + ": " + item.failed
+        : [item.question, item.funding_rate === undefined ? null : t("ext.funding") + " " + (Number(item.funding_rate) * 100).toFixed(4) + "%",
+           item.volume_24h_usd === undefined ? null : t("ext.volume") + " " + Math.round(Number(item.volume_24h_usd)).toLocaleString() + " USD"].filter(Boolean).join(" · ");
+      // A reading older than fifteen minutes is marked: it says what the market was, not what it is.
+      return el("tr", null, el("th", { scope: "row", class: "mono nowrap" }, item.id), el("td", { class: "mono nowrap" }, item.failed ? "—" : String(item.price ?? "—")),
+        el("td", null, detail, detail ? el("br") : "", el("span", { class: "fine" }, age(item.age_seconds) + " " + t("ext.ago") + (item.age_seconds > 900 ? " · " + t("ext.old") : ""))));
+    }))), el("p", { class: "fine" }, t("ext.note")));
   }
 
   const report = $("#report-body");

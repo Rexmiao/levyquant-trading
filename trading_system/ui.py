@@ -53,6 +53,12 @@ def snapshot(runtime):
               runtime.db.execute("SELECT at,kind FROM audit ORDER BY id DESC LIMIT 40")]
     limits = runtime.config.policy.to_dict() if runtime.config.policy is not None else None
     try:
+        from .external_store import latest_readings
+        from .veighna_bridge import _at
+        external = latest_readings(runtime.runtime_dir, now=_at(runtime.clock()))      # saved files only; the panel fetches nothing
+    except Exception:
+        external = []
+    try:
         book = runtime.position_book()                    # from the journal alone: no price is fetched here
     except Exception as error:
         book = {"error": getattr(error, "code", type(error).__name__)}
@@ -63,7 +69,7 @@ def snapshot(runtime):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "external": external, "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 

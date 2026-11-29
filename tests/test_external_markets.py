@@ -363,3 +363,21 @@ def test_the_commands_fail_plainly_when_nothing_can_be_reached(monkeypatch, caps
     assert json.loads(capsys.readouterr().out)["status"] == "FAILED"
     assert cli.main(["--runtime-dir", str(tmp_path / "runtime"), "ext-history", "--source", "binance", "--id", "DOGEUSDT"]) == 1
     assert json.loads(capsys.readouterr().out)["code"] == "INVALID_EXTERNAL_ID"
+
+
+def test_the_panel_shows_the_newest_saved_reading_of_each_instrument_with_its_age_and_never_fetches(tmp_path):
+    markets, service = reader()
+    external_store.snapshot(tmp_path, markets=markets)
+    service.fail = {"SPYBUSDT": "EXTERNAL_RATE_LIMITED"}
+    later = ExternalMarkets(fetch=service, clock=lambda: NOW + timedelta(minutes=5))
+    external_store.snapshot(tmp_path, markets=later)
+    calls = len(service.calls)
+    path = tmp_path / "external" / "snapshots" / "2026-11-28.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + "not json\n{\"source\": 5}\n", encoding="utf-8")       # damaged lines are skipped
+    rows = external_store.latest_readings(tmp_path, now=NOW + timedelta(minutes=30))
+    assert len(service.calls) == calls and len(rows) == 7
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["xyz:XYZ100"]["price"] == 26642.0 and by_id["xyz:XYZ100"]["age_seconds"] == 1500 and "funding_rate" in by_id["xyz:XYZ100"]
+    assert by_id["SPYBUSDT"] == {"source": "binance", "id": "SPYBUSDT", "observed_at": "2026-11-28T23:55:00Z", "age_seconds": 1500,
+                                 "failed": "EXTERNAL_RATE_LIMITED"}                    # the earlier good value is not put in its place
+    assert external_store.latest_readings(tmp_path / "nothing-here", now=NOW) == []
