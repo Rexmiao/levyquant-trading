@@ -159,3 +159,9 @@ pre.report { white-space: pre-wrap; font: 13px/1.6 var(--mono); background: var(
 /* A symbol or a price is one word: it never breaks in the middle. The table scrolls sideways instead. */
 .nowrap { white-space: nowrap; }
 #external-body, #book-body { overflow-x: auto; }
+
+/* The alert settings: one line per group, the number box short enough to sit beside its label. */
+#alert-form { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(128, 128, 128, 0.25); }
+#alert-form .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+#alert-form input[type=number] { width: 84px; }
+#alert-form button { margin-right: 8px; }

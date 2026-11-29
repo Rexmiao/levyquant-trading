@@ -294,3 +294,52 @@ def check(runtime_dir, readings, *, markets, send=None):
 
 
 _WHY = {"STALE_LAST_TRADE": "最后成交太久以前", "READ_TOO_EARLY": "读取时刻相差太远", "FAR_FROM_THE_OTHERS": "与其他平台相差太大"}
+
+
+def change_rules(runtime_dir, *, thresholds=None, when=None, enabled=None, inconsistent_points=None, max_trade_age_seconds=None):
+    """Change the user's alert settings without editing the file by hand. Everything is checked before anything is written.
+
+    ``thresholds`` maps a group name to its new move threshold in percent. A
+    change that would leave the file invalid is refused and the file stays as
+    it was.
+    """
+    load_rules(runtime_dir)                                   # creates the file when missing, and refuses to build on a broken one
+    path = _folder(runtime_dir) / "alerts.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    for name, percent in (thresholds or {}).items():
+        if name not in value["groups"]:
+            raise ExternalDataError("UNKNOWN_ALERT_GROUP")
+        value["groups"][name]["move_percent"] = _between(percent, 0.05, 50)
+    if when is not None:
+        if when not in ("weekend_windows", "whenever_closed"):
+            raise ExternalDataError("INVALID_ALERT_RULES")
+        value["when"] = when
+    if enabled is not None:
+        if type(enabled) is not bool:
+            raise ExternalDataError("INVALID_ALERT_RULES")
+        value["enabled"] = enabled
+    if inconsistent_points is not None:
+        value["inconsistent_points"] = _between(inconsistent_points, 0.05, 20)
+    if max_trade_age_seconds is not None:
+        value["max_trade_age_seconds"] = _between(max_trade_age_seconds, 10, 86400)
+    _write(path, value)
+    return load_rules(runtime_dir)                            # read back through the same checks every snapshot uses
+
+
+def describe(runtime_dir, *, now):
+    """The settings in force, and for each group the newest saved composite beside its threshold. Reads files only."""
+    from .external_store import latest_readings
+    rules = load_rules(runtime_dir)
+    saved = {row["id"]: row for row in latest_readings(runtime_dir, now=now) if row.get("source") == "composite"}
+    groups = []
+    for name, group in rules["groups"].items():
+        row = saved.get(name, {})
+        move = row.get("move_percent")
+        groups.append({"group": name, "kind": group["kind"], "threshold_percent": group["move_percent"], "members": list(group["members"]),
+                       "latest_move_percent": move, "latest_age_seconds": row.get("age_seconds"),
+                       "venues_used": row.get("venues_used"), "alerts_apply_now": row.get("alerts_apply_now"),
+                       "would_alert_at_this_level": None if move is None else abs(move) >= group["move_percent"]})
+    return {"status": "EXTERNAL_ALERT_SETTINGS", "enabled": rules["enabled"], "when": rules["when"],
+            "inconsistent_points": rules["inconsistent_points"], "max_trade_age_seconds": rules["max_trade_age_seconds"], "groups": groups,
+            "settings_file": str(_folder(runtime_dir) / "alerts.json"), "orders_submitted": False,
+            "note": "A change takes effect at the next snapshot. An alert already raised for this close is not raised again at the same level."}

@@ -107,6 +107,19 @@
       <section class="panel" id="external">
         <h2 data-i18n="ext.title">Other markets</h2>
         <div id="external-body"></div>
+        <form id="alert-form" autocomplete="off" hidden>
+          <h3 data-i18n="alerts.title">Alert settings</h3>
+          <div id="alert-groups"></div>
+          <label class="row"><span data-i18n="alerts.when">Alerts apply</span>
+            <select id="alert-when">
+              <option value="weekend_windows" data-i18n="alerts.weekend">Weekends and holidays only</option>
+              <option value="whenever_closed" data-i18n="alerts.always">Whenever the US market is closed</option>
+            </select></label>
+          <label class="row"><input type="checkbox" id="alert-enabled"> <span data-i18n="alerts.enabled">Alerts are on</span></label>
+          <button type="submit" data-i18n="alerts.save">Save alert settings</button>
+          <span id="alert-answer" class="fine" aria-live="polite"></span>
+          <p class="fine" data-i18n="alerts.note">Takes effect at the next snapshot. These are reminders about other markets; they place no order. The starting values come from a study of 29 weekends and are yours to change.</p>
+        </form>
       </section>
 
       <section class="panel" id="report">

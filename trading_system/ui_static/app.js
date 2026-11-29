@@ -30,6 +30,10 @@ const ZH = {
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
   "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
+  "alerts.title": "提醒设置", "alerts.when": "提醒生效时段", "alerts.weekend": "只在周末和假期", "alerts.always": "美股休市时都提醒",
+  "alerts.enabled": "开启提醒", "alerts.save": "保存提醒设置", "alerts.saved": "已保存，下一次读数时生效。", "alerts.failed": "没有保存：",
+  "alerts.note": "下一次读数时生效。这些是关于其他市场的提醒，不会下任何订单。起始值来自对 29 个周末的研究，你可以自己改。",
+  "alerts.threshold": "阈值 %", "alerts.now": "现在", "alerts.nodata": "还没有读数", "alerts.would": "按这个阈值会提醒", "alerts.error": "提醒设置读不出来：",
   "ext.composite": "较上个美股收盘，{n} 家平台的中位数，剔除 {x} 家", "ext.inconsistent": "各平台不一致",
   "ext.failed": "读取失败", "ext.old": "已过时", "ext.ago": "前", "ext.funding": "资金费率", "ext.volume": "24 小时成交",
   "nav.book": "持仓", "book.title": "持仓与盈亏", "book.none": "本系统当前没有持仓。", "book.error": "成交记录不自洽，无法算出持仓，需要人工核对：",
@@ -65,6 +69,9 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "alerts.saved": "Saved. It takes effect at the next snapshot.", "alerts.failed": "Not saved: ",
+  "alerts.threshold": "threshold %", "alerts.now": "now", "alerts.nodata": "no reading yet", "alerts.would": "would alert at this threshold",
+  "alerts.error": "The alert settings cannot be read: ",
   "ext.composite": "since the last US close, median of {n} venues, {x} left out", "ext.inconsistent": "venues disagree",
   "ext.failed": "read failed", "ext.old": "stale", "ext.ago": "ago", "ext.funding": "funding", "ext.volume": "24h volume",
   "nav.book": "Positions", "book.title": "Positions and result", "book.none": "This system holds nothing right now.",
@@ -332,6 +339,8 @@ function render() {
     }))), el("p", { class: "fine" }, t("ext.note")));
   }
 
+  renderAlertSettings(state.alert_settings);
+
   const report = $("#report-body");
   if (!state.report || !state.report.text) {
     report.replaceChildren(el("p", { class: "empty" }, t("report.none")));
@@ -341,6 +350,42 @@ function render() {
   }
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
+}
+let alertDirty = false;                 // the person is editing the alert form: a refresh must not overwrite what they typed
+function renderAlertSettings(settings) {
+  const form = $("#alert-form");
+  if (!settings || settings.error) {
+    form.hidden = true;
+    if (settings && settings.error) $("#external-body").append(el("p", { class: "empty" }, t("alerts.error") + settings.error));
+    return;
+  }
+  form.hidden = false;
+  if (alertDirty || form.contains(document.activeElement)) return;
+  $("#alert-groups").replaceChildren(...settings.groups.map((group) => {
+    const move = group.latest_move_percent;
+    const now = move === null || move === undefined ? t("alerts.nodata")
+      : t("alerts.now") + " " + (move > 0 ? "+" : "") + Number(move).toFixed(2) + "%" + (group.would_alert_at_this_level ? " · " + t("alerts.would") : "");
+    return el("label", { class: "row" }, el("span", { class: "mono nowrap" }, group.group), " ",
+      el("input", { type: "number", min: "0.05", max: "50", step: "0.05", value: String(group.threshold_percent), "data-group": group.group,
+                    "aria-label": group.group + " " + t("alerts.threshold") }), " ", el("span", { class: "fine" }, t("alerts.threshold") + " · " + now));
+  }));
+  $("#alert-when").value = settings.when;
+  $("#alert-enabled").checked = settings.enabled;
+}
+async function saveAlertSettings(event) {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  const thresholds = {};
+  for (const input of document.querySelectorAll("#alert-groups input")) thresholds[input.dataset.group] = Number(input.value);
+  let result;
+  try {
+    result = await api("/api/act/alert-settings", { thresholds, when: $("#alert-when").value, enabled: $("#alert-enabled").checked });
+  } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+  const saved = result.status === "ALERT_SETTINGS_SAVED";
+  $("#alert-answer").textContent = saved ? t("alerts.saved") : t("alerts.failed") + (result.reason || result.status);
+  if (saved) alertDirty = false;
+  await refresh();
 }
 function _unknown(status) {
   return ["SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED"].includes(status);
@@ -364,7 +409,9 @@ function start() {
     try { localStorage.setItem("levyquant.uiTheme", next); } catch (error) { /* not saved */ }
   });
   $('#ticket [name="order_type"]').addEventListener("input", showFields);
-  $("#ticket").addEventListener("submit", (event) => {
+  $("#alert-form").addEventListener("submit", saveAlertSettings);
+$("#alert-form").addEventListener("input", () => { alertDirty = true; $("#alert-answer").textContent = ""; });
+$("#ticket").addEventListener("submit", (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData($("#ticket")).entries());
     const type = data.order_type;

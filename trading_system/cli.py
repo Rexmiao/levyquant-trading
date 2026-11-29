@@ -97,6 +97,17 @@ def parser():
     ext.add_argument("--id", dest="external_id", required=True)
     ext.add_argument("--interval", default="1h", choices=["5m", "15m", "1h", "4h", "1d"])
     ext.add_argument("--days", type=int, default=400)
+    ext = commands.add_parser("ext-alerts", help="Show or change the alert settings for readings from other markets: thresholds per group, "
+                                                 "when alerts apply, on or off. Without options it only shows them")
+    ext.add_argument("--set", dest="alert_set", action="append", default=[], metavar="GROUP=PERCENT",
+                     help="New move threshold for one group, for example NVDA=1.5. May be given several times")
+    ext.add_argument("--when", dest="alert_when", choices=["weekend_windows", "whenever_closed"],
+                     help="weekend_windows: weekends and holidays only. whenever_closed: any time the US market is closed")
+    ext.add_argument("--inconsistent", dest="alert_inconsistent", type=float, help="Points between venues beyond which one is left out")
+    ext.add_argument("--trade-age", dest="alert_trade_age", type=float, help="Seconds after which a venue's last trade is too old to use")
+    switch = ext.add_mutually_exclusive_group()
+    switch.add_argument("--on", dest="alert_enabled", action="store_const", const=True, help="Turn alerts on")
+    switch.add_argument("--off", dest="alert_enabled", action="store_const", const=False, help="Turn alerts off (readings are still recorded)")
     ext = commands.add_parser("ext-snapshot", help="Read-only: read every item of <runtime>/external/watchlist.json once and append "
                                                    "the readings to today's file; with --every, keep doing so until stopped")
     ext.add_argument("--every", type=int, help="Seconds between snapshots (at least 30)")
@@ -202,7 +213,7 @@ def main(argv=None):
         value.update(settings_file=str(path) if path else None, orders_submitted=False)
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] != "FAILED" else 1
-    if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot"):
+    if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot", "ext-alerts"):
         from trading_system import external_store
         try:
             if args.command == "ext-quote":
@@ -212,7 +223,23 @@ def main(argv=None):
             else:
                 from trading_system.runtime import resolve_runtime_dir
                 folder = resolve_runtime_dir(args.runtime_dir)
-                if args.command == "ext-history":
+                if args.command == "ext-alerts":
+                    from datetime import datetime, timezone
+                    from trading_system import external_alerts
+                    thresholds = {}
+                    for item in args.alert_set:
+                        name, separator, percent = item.partition("=")
+                        try:
+                            thresholds[name.strip()] = float(percent)
+                        except ValueError:
+                            separator = ""
+                        if not separator or not name.strip():
+                            raise external_alerts.ExternalDataError("USE_GROUP_EQUALS_PERCENT")
+                    if thresholds or args.alert_when or args.alert_enabled is not None or args.alert_inconsistent is not None or args.alert_trade_age is not None:
+                        external_alerts.change_rules(folder, thresholds=thresholds, when=args.alert_when, enabled=args.alert_enabled,
+                                                     inconsistent_points=args.alert_inconsistent, max_trade_age_seconds=args.alert_trade_age)
+                    value = external_alerts.describe(folder, now=datetime.now(timezone.utc))
+                elif args.command == "ext-history":
                     value = external_store.download_history(folder, source=args.source, identifier=args.external_id,
                                                             interval=args.interval, days=args.days)
                 elif args.every is not None:

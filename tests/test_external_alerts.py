@@ -248,3 +248,77 @@ def test_the_alert_check_can_never_cost_a_snapshot_and_composites_are_saved_and_
         "inconsistent": False, "alerts_apply_now": True, "since_close": "2026-11-27T18:00:00+00:00"}) + "\n", encoding="utf-8")
     shown = {row["id"]: row for row in external_store.latest_readings(tmp_path, now=NOW)}["NVDA"]
     assert (shown["move_percent"], shown["venues_used"], shown["venues_excluded"], shown["inconsistent"]) == (-1.84, 3, 1, False)
+
+
+# ---- changing the settings without editing the file -------------------------------------------------------------
+
+def test_the_settings_can_be_changed_by_command_and_a_bad_change_leaves_the_file_as_it_was(tmp_path):
+    from trading_system.external_alerts import change_rules, describe
+    changed = change_rules(tmp_path, thresholds={"NVDA": 1.5, "SP500": 0.8}, when="whenever_closed", inconsistent_points=1.0, max_trade_age_seconds=120)
+    assert changed["groups"]["NVDA"]["move_percent"] == 1.5 and changed["groups"]["SP500"]["move_percent"] == 0.8
+    assert changed["groups"]["NASDAQ100"]["move_percent"] == 1.2 and changed["when"] == "whenever_closed"
+    assert changed["inconsistent_points"] == 1.0 and changed["max_trade_age_seconds"] == 120.0
+    path = tmp_path / "external" / "alerts.json"
+    before = path.read_text(encoding="utf-8")
+    for kwargs in ({"thresholds": {"TSLA": 2}}, {"thresholds": {"NVDA": 0}}, {"thresholds": {"NVDA": "1.5"}}, {"thresholds": {"NVDA": 500}},
+                   {"when": "always"}, {"enabled": "yes"}, {"inconsistent_points": 0}, {"max_trade_age_seconds": 1},
+                   {"thresholds": {"NVDA": 2.0, "TSLA": 2.0}}):
+        with pytest.raises(ExternalDataError):
+            change_rules(tmp_path, **kwargs)
+        assert path.read_text(encoding="utf-8") == before                              # nothing half-applied
+    assert change_rules(tmp_path, enabled=False)["enabled"] is False and change_rules(tmp_path, enabled=True)["enabled"] is True
+    shown = describe(tmp_path, now=SATURDAY)
+    assert shown["status"] == "EXTERNAL_ALERT_SETTINGS"
+    assert {group["group"]: group["threshold_percent"] for group in shown["groups"]} == {"NASDAQ100": 1.2, "SP500": 0.8, "NVDA": 1.5}
+    assert all(group["latest_move_percent"] is None and group["would_alert_at_this_level"] is None for group in shown["groups"])
+
+
+def test_a_lowered_threshold_takes_effect_at_the_next_pass_and_the_settings_show_the_latest_reading(tmp_path):
+    from trading_system.external_alerts import change_rules, describe
+    readings = [reading("xyz:NVDA", 98.3), reading("NVDA-USDT-SWAP", 98.3), reading("NVDABUSDT", 98.3)]        # down 1.7%: under 2.3%
+    assert check(tmp_path, readings, markets=Markets())["alerts"] == []
+    change_rules(tmp_path, thresholds={"NVDA": 1.5})
+    result = check(tmp_path, readings, markets=Markets())
+    assert len(result["alerts"]) == 1 and "你设的阈值 1.5%" in result["alerts"][0]["text"]
+    folder = tmp_path / "external" / "snapshots"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "2026-11-28.jsonl").write_text("\n".join(json.dumps(line) for line in result["composites"]) + "\n", encoding="utf-8")
+    nvda = next(group for group in describe(tmp_path, now=SATURDAY)["groups"] if group["group"] == "NVDA")
+    assert (nvda["threshold_percent"], nvda["latest_move_percent"], nvda["would_alert_at_this_level"], nvda["venues_used"]) == (1.5, -1.7, True, 3)
+
+
+def test_the_command_shows_and_changes_the_settings(tmp_path, capsys):
+    from trading_system import cli
+    base = ["--runtime-dir", str(tmp_path / "runtime")]
+    assert cli.main(base + ["ext-alerts"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert sorted(group["group"] for group in shown["groups"]) == ["NASDAQ100", "NVDA", "SP500"] and shown["when"] == "weekend_windows"
+    assert cli.main(base + ["ext-alerts", "--set", "NVDA=1.5", "--set", "SP500=0.8", "--when", "whenever_closed", "--off"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert {group["group"]: group["threshold_percent"] for group in shown["groups"]} == {"NASDAQ100": 1.2, "SP500": 0.8, "NVDA": 1.5}
+    assert shown["enabled"] is False and shown["when"] == "whenever_closed"
+    for bad in (["--set", "NVDA"], ["--set", "NVDA=abc"], ["--set", "=1.5"], ["--set", "TSLA=2"], ["--set", "NVDA=0"]):
+        assert cli.main(base + ["ext-alerts"] + bad) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "FAILED"
+    assert cli.main(base + ["ext-alerts", "--on"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["enabled"] is True and {group["group"]: group["threshold_percent"] for group in shown["groups"]}["NVDA"] == 1.5      # the bad attempts changed nothing
+
+
+def test_the_panel_shows_the_settings_and_saves_a_change_and_refuses_a_bad_one(tmp_path):
+    from trading_system.ui import act, snapshot
+    from tests.test_option_desk import system
+    with system(tmp_path) as (runtime, adapter, broker, session, clock):
+        shown = snapshot(runtime)["alert_settings"]
+        assert {group["group"]: group["threshold_percent"] for group in shown["groups"]} == {"NASDAQ100": 1.2, "SP500": 1.0, "NVDA": 2.3}
+        assert "settings_file" not in shown and shown["when"] == "weekend_windows" and shown["enabled"] is True
+        assert act(runtime, "alert-settings", {"thresholds": {"NVDA": 1.5}, "when": "whenever_closed", "enabled": False}) == {"status": "ALERT_SETTINGS_SAVED"}
+        shown = snapshot(runtime)["alert_settings"]
+        assert {group["group"]: group["threshold_percent"] for group in shown["groups"]}["NVDA"] == 1.5
+        assert shown["when"] == "whenever_closed" and shown["enabled"] is False
+        for body, reason in (({"thresholds": {"TSLA": 2}}, "UNKNOWN_ALERT_GROUP"), ({"thresholds": {"NVDA": 0}}, "INVALID_ALERT_RULES"),
+                             ({"thresholds": "NVDA=1"}, "INVALID_REQUEST"), ({"when": "always"}, "INVALID_ALERT_RULES"),
+                             ({"enabled": "yes"}, "INVALID_ALERT_RULES"), ({"thresholds": {"NVDA": 2}, "mode": "AUTO_EXECUTE"}, "INVALID_REQUEST")):
+            assert act(runtime, "alert-settings", body) == {"status": "REJECTED", "reason": reason}
+        assert {group["group"]: group["threshold_percent"] for group in snapshot(runtime)["alert_settings"]["groups"]}["NVDA"] == 1.5
+        assert broker.writes() == [] and runtime.db.execute("SELECT COUNT(*) FROM intents").fetchone()[0] == 0     # a settings change is never an order

@@ -59,6 +59,13 @@ def snapshot(runtime):
     except Exception:
         external = []
     try:
+        from . import external_alerts
+        from .veighna_bridge import _at
+        alert_settings = external_alerts.describe(runtime.runtime_dir, now=_at(runtime.clock()))
+        alert_settings.pop("settings_file", None)        # a path on this computer is of no use to the page
+    except Exception as error:
+        alert_settings = {"error": getattr(error, "code", type(error).__name__)}
+    try:
         book = runtime.position_book()                    # from the journal alone: no price is fetched here
     except Exception as error:
         book = {"error": getattr(error, "code", type(error).__name__)}
@@ -69,7 +76,7 @@ def snapshot(runtime):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "external": external, "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "external": external, "alert_settings": alert_settings, "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 
@@ -99,6 +106,17 @@ def _act(runtime, action, body):
             return runtime.desk.cancel(identifier)
         # A strategy proposal is only ever queued for the watch loop, which owns the account.
         return _without_policy(runtime.request_confirmation(identifier))
+    if action == "alert-settings":
+        # Reminders about other markets only: thresholds, when they apply, on or off. Nothing here touches an order.
+        from . import external_alerts
+        thresholds, when, enabled = body.get("thresholds"), body.get("when"), body.get("enabled")
+        if set(body) - {"thresholds", "when", "enabled"} or (thresholds is not None and not isinstance(thresholds, dict)):
+            return {"status": "REJECTED", "reason": "INVALID_REQUEST"}
+        try:
+            external_alerts.change_rules(runtime.runtime_dir, thresholds=thresholds, when=when, enabled=enabled)
+        except external_alerts.ExternalDataError as error:
+            return {"status": "REJECTED", "reason": error.code}
+        return {"status": "ALERT_SETTINGS_SAVED"}
     if action == "pause":
         return _without_policy(runtime.pause("paused from the local panel"))
     if action == "resume":
