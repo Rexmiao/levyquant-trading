@@ -209,7 +209,11 @@ def test_reading_words_are_answered_by_the_view_and_change_nothing(tmp_path):
         assert handle(tmp_path, text, now=NOW, view=view) == f"<{kind}>"
     assert asked == ["positions", "positions", "positions", "tickets", "tickets", "ideas", "ideas", "system", "system"]
     assert external_alerts.load_rules(tmp_path) == before
-    assert telegram_commands.HELP_VIEW in handle(tmp_path, "帮助", now=NOW, view=view) and HELP in handle(tmp_path, "帮助", now=NOW, view=view)
+    guide = handle(tmp_path, "帮助", now=NOW, view=view)
+    assert guide == telegram_commands.GUIDE == handle(tmp_path, "/help", now=NOW, view=view) and len(guide) < 3500
+    for word in ("系统", "持仓", "票据", "想法", "状态", "阈值 NVDA 1.5", "提醒 开", "时段 周末", "手机上不能做的", "改限额"):
+        assert word in guide, word
+    assert handle(tmp_path, "帮助", now=NOW) == HELP                             # without the reader, the short list as before
     # Still nothing about orders, with or without the view.
     for text in ("买入 NVDA 100 股", "确认", "confirm T123", "暂停", "ticket-confirm T1", "持仓 清空", "卖出全部持仓"):
         assert HELP in handle(tmp_path, text, now=NOW, view=view)

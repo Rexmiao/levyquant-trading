@@ -48,6 +48,24 @@ HELP_VIEW = ("还可以查看（只读）：\n"
              "票据 / tickets：最近的票据和状态\n"
              "想法 / ideas：待定的研究想法\n"
              "系统 / system：运行方式、盯盘是否在运行")
+# What "help" answers when the system's book can be read: everything the phone can do, and what it cannot.
+GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行）\n\n"
+         "【查看，只读】\n"
+         "系统 / system：运行方式、盯盘是否在运行、有没有结果不明的订单\n"
+         "持仓 / positions：本系统的持仓和盈亏（来自账本，不含实时报价）\n"
+         "票据 / tickets：最近的票据和状态\n"
+         "想法 / ideas：待定的研究想法（含入场、止损、目标价）\n"
+         "状态 / status：各组现在的涨跌和提醒阈值\n\n"
+         "【改提醒设置】\n"
+         "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
+         "提醒 开 / 提醒 关：打开或关闭提醒（读数照常记录）\n"
+         "时段 周末 / 时段 休市：只在周末和假期提醒，或美股休市时都提醒\n\n"
+         "【会自动推送给你的】\n"
+         "会响：订单结果不明、当日亏损到线、止损没有在保护、盯盘停止、休市时某组涨跌超过阈值\n"
+         "静音：订单发出、成交、每日结果、记下一条研究想法\n\n"
+         "【手机上不能做的】\n"
+         "下单、确认或撤回订单、暂停或恢复交易、改限额。这些要在电脑的面板上做。\n\n"
+         "电脑上的采集窗口开着，这些才有回复；发出超过两分钟还没被处理的指令不会补执行。")
 # Words that only read. They are answered by a function the caller passes in; this module cannot open the ledger itself.
 _VIEWS = {"positions": "positions", "position": "positions", "持仓": "positions", "仓位": "positions", "盈亏": "positions", "pnl": "positions",
           "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
@@ -93,7 +111,7 @@ def handle(runtime_dir, text, *, now, view=None):
             except Exception:
                 return "现在读不到账本，稍后再试。"
         if lowered in ("help", "帮助", "start", "?", "？"):
-            return HELP + "\n" + HELP_VIEW
+            return GUIDE
     try:
         if lowered in ("status", "状态", "读数", "readings", "alerts", "提醒"):
             return describe(runtime_dir, now)
