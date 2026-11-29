@@ -133,6 +133,22 @@ Four public services are read without an account or a key: stock and index perpe
 
 What is recorded is listed in `external\watchlist.json` under the runtime folder, which is yours to edit. These are readings of other markets, not prices of the stocks themselves: at the weekend a perpetual or a token can trade away from the share it names. They feed no signal and no order yet.
 
+### Notices on your phone (optional)
+
+The watch loop can tell you through your own Telegram bot when something needs you (an order with an unknown outcome, the daily loss stop, a stop that is not protecting, the loop stopping) and, silently, when something happened (an order sent, a fill, the day's result). It is one way: no message is read and nothing can be operated from the phone.
+
+1. In Telegram, talk to `@BotFather`, send `/newbot` and follow it. It gives you a bot token. Keep it to yourself.
+2. Create the file `%LOCALAPPDATA%\TradingSystem\notify.json` with `{"telegram": {"bot_token": "<the token>", "chat_id": "0"}}`.
+3. Send any message to your new bot in Telegram, then run `notify-chats` and copy your `chat_id` into the file.
+4. Run `notify-test`. Your phone should ring.
+
+```powershell
+& $py -m trading_system notify-chats
+& $py -m trading_system notify-test
+```
+
+The file stays on your computer; it is not in the repository and neither command prints the token. Messages contain no account or order numbers. A process that has died cannot say so: a notice that the loop stopped is sent only when it stops in an orderly way.
+
 ### Accept the execution path yourself
 
 This places **one real order on your paper account**: buy 1 share at 1.00 USD, which cannot fill, then reads it back and cancels it. Run it once, by hand. The order path stays closed until it has passed on your computer for your paper account: when every check passes and the test order is confirmed cancelled, it writes a small local record and only then will `--backend CLI_sim_trade` create an adapter. No flag or setting opens it. The record is kept in your local user folder, outside the repository. It stores a hash of the account number, not the number itself, but treat the file as private and do not share it.
@@ -247,7 +263,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1238 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1278 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

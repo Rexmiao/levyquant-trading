@@ -62,6 +62,10 @@ def parser():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("ticket_id")
     commands.add_parser("tickets", help="List recent tickets and their state")
+    commands.add_parser("notify-test", help="Send one test notice to your phone through your own Telegram bot. "
+                                            "Reads the bot token from your local settings file; never prints it")
+    commands.add_parser("notify-chats", help="After you said hello to your bot in Telegram: list the chat ids that wrote to it, "
+                                             "so you can put yours into the settings file. Shows no message text")
     commands.add_parser("positions", help="What this system holds and what it has made or lost, from its own recorded fills. "
                                           "Reads the journal only: no broker, no prices; fees are not included")
     options = commands.add_parser("option-check", help="Read-only: the real option chain of one underlying and the bid and ask of the "
@@ -174,6 +178,29 @@ def main(argv=None):
             value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"] in ("OPTION_DATA_READ", "CHAIN_READ_NO_CONTRACTS") else 1
+    if args.command in ("notify-test", "notify-chats"):
+        from trading_system import notify
+        path = notify.settings_path()
+        try:
+            if args.command == "notify-chats":
+                # Only the token is needed for this one, so the file may still lack a chat id.
+                try:
+                    token = json.loads(path.read_text(encoding="utf-8"))["telegram"]["bot_token"]
+                except Exception:
+                    raise notify.NotifyError("NOTIFY_SETTINGS_INVALID") from None
+                value = {"status": "NOTIFY_CHATS", "chats": notify.recent_chats(token),
+                         "next": "Put your chat_id into the settings file, then run notify-test."}
+            else:
+                settings = notify.load_settings()
+                if settings is None:
+                    raise notify.NotifyError("NOTIFY_NOT_CONFIGURED")
+                notify.send(settings, "✅ Lévy Quant Trading System：通知已接通。这是一条测试消息。", urgent=True)
+                value = {"status": "NOTIFY_TEST_SENT"}
+        except notify.NotifyError as error:
+            value = {"status": "FAILED", "code": error.code}
+        value.update(settings_file=str(path) if path else None, orders_submitted=False)
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] != "FAILED" else 1
     if args.command in ("ext-quote", "ext-find", "ext-history", "ext-snapshot"):
         from trading_system import external_store
         try:

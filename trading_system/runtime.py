@@ -141,6 +141,7 @@ class TradingRuntime:
         # Option chains and quotes for option tickets; set by the command line when the limits file has an options part.
         self.option_source = None
         self._last_risk_at = None
+        self._notified = {}
         if order_dispatcher is not None and not callable(order_dispatcher):
             raise RuntimeError("order_dispatcher must be a callable paper gateway entrypoint.")
         self.order_dispatcher = order_dispatcher
@@ -212,6 +213,7 @@ class TradingRuntime:
         CREATE TABLE IF NOT EXISTS broker_states(account TEXT PRIMARY KEY,updated_at TEXT NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,account TEXT NOT NULL,payload TEXT NOT NULL,recorded_at TEXT);
         CREATE TABLE IF NOT EXISTS confirm_requests(proposal_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS notify_state(id INTEGER PRIMARY KEY CHECK(id=1),last_audit_id INTEGER NOT NULL);
         CREATE TRIGGER IF NOT EXISTS immutable_snapshot_update BEFORE UPDATE ON snapshots BEGIN
           SELECT RAISE(ABORT,'immutable snapshot'); END;
         CREATE TRIGGER IF NOT EXISTS immutable_snapshot_delete BEFORE DELETE ON snapshots BEGIN
@@ -458,6 +460,8 @@ class TradingRuntime:
             status, reason = "READY", "Automatic dispatch still requires a configured paper backend, fresh quote and risk checks."
         self.db.execute("INSERT INTO proposals VALUES(?,?,?,?,?,?,?,?,?,?)", (proposal_id, signal_id, _stamp(as_of),
             policy["mode"], policy["environment"], policy["account"], policy["epoch"], status, _dump(signal), reason))
+        if status == "AWAITING_CONFIRMATION":
+            self._audit("PROPOSAL_STATUS", {"proposal_id": proposal_id, "status": status, "reason": reason})
         return proposal_id
 
     def _proposal(self, proposal_id):
@@ -723,8 +727,10 @@ class TradingRuntime:
                     self.db.execute("UPDATE intents SET status=?,receipt=? WHERE id=?", (intent["status"], _dump(intent), client_id))
             for execution in state.get("executions", []):
                 key = hashlib.sha256(_dump([state["backend"], state["account_id"], execution["order_id"], execution["cumulative_quantity"]]).encode()).hexdigest()
-                self.db.execute("INSERT OR IGNORE INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
-                                (key, account, _dump(execution), _stamp(self.clock())))
+                added = self.db.execute("INSERT OR IGNORE INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                                        (key, account, _dump(execution), _stamp(self.clock()))).rowcount
+                if added:
+                    self._audit("FILL_RECORDED", {key: execution.get(key) for key in ("symbol", "side", "quantity", "price", "instrument")})
             self._audit("BROKER_STATE_DURABLE", {"account": account, "order_count": len(state.get("orders", {}))})
         # SQLite has committed. An OMS observer is a projection of that truth,
         # not a second journal, broker operation or reason to roll SQL back.
@@ -1294,11 +1300,66 @@ class TradingRuntime:
             "scope": "first runnable increment; full M1 and actual broker-paper loop are not yet accepted"}
 
     def watch(self, *, max_cycles=None, sleeper=time.sleep, stop_event=None):
+        self._audit("WATCH_STARTED", {})
         try:
             return self._watch_loop(max_cycles=max_cycles, sleeper=sleeper, stop_event=stop_event)
         finally:
             # A loop that has ended must not keep vouching for the close job.
             self._stop_heartbeat()
+            self._audit("WATCH_STOPPED", {})
+            self._watch_step(self.notify_pending)
+
+    def notify_pending(self, *, post=None):
+        """Send notices for journal events not yet told. Journal reads plus messages to the user's own chat; never an order.
+
+        Events are told in order. If a message cannot be sent, that event and the
+        ones after it wait for the next pass. The first time notices are set up,
+        only events from then on are told: history is not replayed.
+        """
+        from . import notify
+        try:
+            settings = notify.load_settings()
+        except notify.NotifyError as error:
+            return {"status": "NOTIFY_NOT_SENT", "code": error.code}
+        if settings is None:
+            return {"status": "NOTIFY_NOT_CONFIGURED"}
+        row = self.db.execute("SELECT last_audit_id FROM notify_state WHERE id=1").fetchone()
+        if row is None:
+            newest = self.db.execute("SELECT COALESCE(MAX(id),0) FROM audit").fetchone()[0]
+            with self._db_lock:
+                self.db.execute("INSERT INTO notify_state VALUES(1,?)", (newest,))
+            return {"status": "NOTIFY_STARTED", "from_event": newest}
+        cursor, sent, now = row["last_audit_id"], 0, _at(self.clock())
+        behind = self.db.execute("SELECT COUNT(*) FROM audit WHERE id>?", (cursor,)).fetchone()[0]
+        if behind > 2000:
+            # Far behind (the notices were off, or Telegram was unreachable for long): say so once instead of flooding.
+            newest = self.db.execute("SELECT MAX(id) FROM audit").fetchone()[0]
+            with self._db_lock:
+                self.db.execute("UPDATE notify_state SET last_audit_id=? WHERE id=1", (newest,))
+            self._audit("NOTIFY_BACKLOG_SKIPPED", {"skipped": behind})
+            return {"status": "NOTIFY_BACKLOG_SKIPPED", "skipped": behind}
+        for event in self.db.execute("SELECT id,kind,payload FROM audit WHERE id>? ORDER BY id LIMIT 500", (cursor,)).fetchall():
+            try:
+                message = notify.message_for(event["kind"], json.loads(event["payload"]))
+            except ValueError:
+                message = None
+            if message is not None:
+                urgent, text = message
+                last = self._notified.get(text)
+                # The same words again within half an hour add nothing: a proposal renewed every bar must not ring every bar.
+                if last is None or (now - last).total_seconds() >= 1800:
+                    if sent >= notify.MAX_PER_PASS:
+                        break                                # the rest waits for the next pass
+                    try:
+                        notify.send(settings, text, urgent=urgent, post=post)
+                    except notify.NotifyError as error:
+                        return {"status": "NOTIFY_NOT_SENT", "code": error.code, "sent": sent}
+                    self._notified[text] = now
+                    sent += 1
+            cursor = event["id"]
+            with self._db_lock:
+                self.db.execute("UPDATE notify_state SET last_audit_id=? WHERE id=1", (cursor,))
+        return {"status": "NOTIFY_DONE", "sent": sent}
 
     def _watch_loop(self, *, max_cycles=None, sleeper=time.sleep, stop_event=None):
         if max_cycles is not None and (not isinstance(max_cycles, int) or max_cycles < 1):
@@ -1313,6 +1374,7 @@ class TradingRuntime:
             self._close_of_day_in_loop()
             self._process_confirmation_requests()
             self._watch_step(self.risk_check)
+            self._watch_step(self.notify_pending)
             self._watch_step(self.desk.run)
             outcome = self._watch_step(self.capture_once)
             outcomes.append(outcome)
