@@ -178,7 +178,8 @@
 
   <section class="panel" id="pricealerts">
     <h2 data-i18n="pa.title">Price alerts</h2>
-    <p class="fine" data-i18n="pa.note">Ring the phone when a stock is at or beyond a price. A reminder, never an order. The price is watched only while the watch loop runs with quotes.</p>
+    <p class="fine" data-i18n="pa.note">Ring the phone when a stock is at or beyond a price. A reminder, never an order. The price is watched only while the watch loop runs with quotes. In the overnight session (20:00 to 04:00 New York) the collector watches it with moomoo overnight prices.</p>
+    <p class="fine" id="pa-overnight" hidden></p>
     <div class="scroll"><table>
       <thead><tr><th data-i18n="idea.symbol">Symbol</th><th data-i18n="pa.when">Ring when</th><th data-i18n="idea.state">State</th><th data-i18n="pa.memo">Note</th><th></th></tr></thead>
       <tbody id="pa-rows"></tbody></table></div>

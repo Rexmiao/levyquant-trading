@@ -46,7 +46,8 @@ const ZH = {
   "idea.site": "打开研究站", "idea.sitenote": "在新标签页打开。面板不从那里读取任何东西：在那里看到的内容只是备注，除非你自己记录一张票据。", "idea.lookup": "查研究",
   "idea.entry": "入场价（可不填）", "idea.stop": "止损价（可不填）", "idea.target": "目标价（可不填）",
   "idea.l.entry": "入场", "idea.l.stop": "止损", "idea.l.target": "目标", "idea.ticket": "票据：",
-  "nav.pa": "价格提醒", "pa.title": "价格提醒", "pa.note": "某只股票到了或越过某个价位时让手机响。只是提醒，不是订单。只有盯盘循环运行并有行情时才会盯这个价位。",
+  "nav.pa": "价格提醒", "pa.title": "价格提醒", "pa.note": "某只股票到了或越过某个价位时让手机响。只是提醒，不是订单。只有盯盘循环运行并有行情时才会盯这个价位。夜盘（纽约时间 20:00 到 04:00）由采集窗口用 moomoo 夜盘价盯着。",
+  "pa.on.live": "夜盘进行中，最近确认的价格：", "pa.on.last": "上一场夜盘最后确认的价格：", "pa.on.none": "还没有确认过的夜盘价格", "pa.on.error": "这一轮没有读到夜盘行情",
   "pa.when": "什么时候响", "pa.memo": "备注", "pa.none": "没有价格提醒。", "pa.ABOVE": "到或高于", "pa.BELOW": "到或低于", "pa.price": "价格（美元）", "pa.add": "设置提醒",
   "pa.s.watching": "在盯", "pa.s.waiting": "已保存；盯盘循环没有运行，暂时没人盯", "pa.s.reached": "已到，当时",
   "pc.title": "在手机上说“同意”", "pc.enable": "允许在手机上确认",
@@ -99,6 +100,7 @@ const EN = {
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
+  "pa.on.live": "Overnight session is on. Latest confirmed prices:", "pa.on.last": "Last overnight session, latest confirmed prices:", "pa.on.none": "no confirmed overnight price yet", "pa.on.error": "the overnight quotes were not read this round",
   "pa.s.watching": "being watched", "pa.s.waiting": "saved; no watch loop is running, so nobody is watching it", "pa.s.reached": "reached at",
   "idea.lookup": "research", "idea.l.entry": "entry", "idea.l.stop": "stop", "idea.l.target": "target", "idea.ticket": "ticket:",
   "idea.LONG": "Long", "idea.EXIT": "Exit", "idea.WATCH": "Watch", "idea.use": "Use for a ticket", "idea.taken": "Taken up", "idea.dismiss": "Set aside",
@@ -406,6 +408,14 @@ function renderPriceAlerts(state) {
       el("td", { class: "mono nowrap" }, t("pa." + alert.side) + " " + alert.price), el("td", null, stateText), el("td", null, alert.note || ""),
       el("td", null, active ? button("×", "ghost", () => ideaAction("price-alert-remove", { id: alert.alert_id }, null, "#pa-answer")) : ""));
   }));
+  const night = state.overnight, line = $("#pa-overnight");
+  line.hidden = !night || !night.session_start;
+  if (!line.hidden) {
+    const seen = (night.readings || []).filter((row) => row.confirmed).map((row) =>
+      row.symbol + " " + row.price + (typeof row.change_percent === "number" ? " (" + (row.change_percent >= 0 ? "+" : "") + row.change_percent.toFixed(2) + "%)" : ""));
+    line.textContent = t(night.in_session ? "pa.on.live" : "pa.on.last") + " " + (seen.length ? seen.join(", ") : t("pa.on.none"))
+      + (night.last_error ? " · " + t("pa.on.error") : "");
+  }
   $("#pc-enabled").checked = Boolean(state.phone_confirm);
 }
 function addPriceAlert(event) {

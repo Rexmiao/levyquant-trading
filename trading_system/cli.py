@@ -203,7 +203,8 @@ def parser():
 def _collector_side_jobs(folder):
     """What the collector does after each round beside its readings, or None when phone notices are not set up."""
     try:
-        from trading_system import companion, notify, phone_view, telegram_commands
+        from trading_system import companion, notify, overnight, phone_view, telegram_commands
+        from trading_system.cli_paper_read import configured_executable
         settings = notify.load_settings()
     except Exception:
         return None
@@ -215,8 +216,17 @@ def _collector_side_jobs(folder):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         companion.watchdog(folder, now=now, send=push)
+        try:
+            # Overnight prices for the price alerts. Reads market data only, and only while an overnight session is on.
+            overnight.round_once(folder, now=now, send=push, symbols=lambda: phone_view.overnight_symbols(folder),
+                                 reader=lambda names: overnight.read(configured_executable(), names),
+                                 active_alerts=lambda: phone_view.overnight_alerts(folder),
+                                 mark_reached=lambda alert_id, price: phone_view.overnight_reached(folder, alert_id, price))
+        except Exception as error:
+            print(json.dumps({"overnight_failed": type(error).__name__}), flush=True)
         companion.morning_brief(folder, now=now, send=push, sections=[
             lambda: phone_view.text(folder, "system"), lambda: phone_view.text(folder, "positions"),
+            lambda: overnight.text(folder, now=now, brief=True),
             lambda: phone_view.text(folder, "stops"), lambda: phone_view.text(folder, "tickets"), lambda: phone_view.text(folder, "ideas"),
             lambda: telegram_commands.describe(folder, now)])
     return side_jobs
@@ -591,7 +601,10 @@ def main(argv=None):
                     value = alerts.add(symbol=args.alert_symbol.upper(), side="ABOVE" if args.alert_above is not None else "BELOW",
                                        price=args.alert_above if args.alert_above is not None else args.alert_below, note=args.alert_note)
                 elif args.command == "alerts":
-                    value = {"status": "OK", "alerts": alerts.list(), "watched": alerts.watched(), "orders_submitted": False}
+                    from datetime import datetime, timezone
+                    from trading_system import overnight
+                    value = {"status": "OK", "alerts": alerts.list(), "watched": alerts.watched(), "orders_submitted": False,
+                             "overnight": overnight.describe(runtime.runtime_dir, now=datetime.now(timezone.utc))}
                 else:
                     value = alerts.remove(args.alert_id)
             elif args.command in ("idea", "ideas", "idea-dismiss", "idea-take", "idea-import"):

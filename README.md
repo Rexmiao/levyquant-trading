@@ -163,7 +163,9 @@ While `ext-snapshot --every` is running it also listens to your bot between two 
 | `ideas` or `想法` | the open research ideas |
 | `system` or `系统` | the mode, whether the watch loop runs, orders with an unknown outcome |
 | `prices` or `价格` | your price alerts |
-| `price NVDA above 200` or `价格 NVDA 高于 200` | ring when that stock is at or beyond that price (watched while the watch loop runs) |
+| `stops` or `止损` | shares this system holds that no stop of today is watching |
+| `overnight` or `夜盘` | the latest prices of the overnight session (20:00 to 04:00 New York) |
+| `price NVDA above 200` or `价格 NVDA 高于 200` | ring when that stock is at or beyond that price (by day: watched while the watch loop runs; in the overnight session: watched by the collector with moomoo overnight prices) |
 | `confirm` or `确认` | only after `phone-confirm on` at the computer: what waits for your yes, each with a one-time code; `confirm 4821` says yes to that one |
 | `help` or `帮助` | this list |
 
@@ -300,7 +302,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1484 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1495 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

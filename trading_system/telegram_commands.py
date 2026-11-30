@@ -57,12 +57,13 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
          "想法 / ideas：待定的研究想法（含入场、止损、目标价）\n"
          "状态 / status：各组现在的涨跌和提醒阈值\n"
          "价格 / prices：你设的价格提醒\n"
-         "止损 / stops：哪些持仓今天没有止损在盯\n\n"
+         "止损 / stops：哪些持仓今天没有止损在盯\n"
+         "夜盘 / overnight：夜盘（纽约时间 20:00 到 04:00）最近读到的价格\n\n"
          "【改提醒设置】\n"
          "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
          "提醒 开 / 提醒 关：打开或关闭提醒（读数照常记录）\n"
          "时段 周末 / 时段 休市：只在周末和假期提醒，或美股休市时都提醒\n"
-         "价格 NVDA 高于 200 / price NVDA below 150：某只股票到价时提醒（盯盘循环运行时才盯）\n\n"
+         "价格 NVDA 高于 200 / price NVDA below 150：某只股票到价时提醒（白天要盯盘循环在运行；夜盘由采集窗口盯）\n\n"
          "【确认订单（默认关闭，要先在电脑上打开）】\n"
          "确认 / confirm：列出等你确认的订单，每个带一个四位确认码\n"
          "确认 4821：同意那一笔。确认码五分钟内有效，只能用一次\n\n"
@@ -76,7 +77,8 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
 _VIEWS = {"positions": "positions", "position": "positions", "持仓": "positions", "仓位": "positions", "盈亏": "positions", "pnl": "positions",
           "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
           "system": "system", "系统": "system", "prices": "prices", "price": "prices", "价格": "prices", "价格提醒": "prices",
-          "stops": "stops", "stop": "stops", "止损": "stops"}
+          "stops": "stops", "stop": "stops", "止损": "stops",
+          "overnight": "overnight", "夜盘": "overnight"}
 _PRICE = re.compile(r"(?:price|价格)\s+([A-Za-z][A-Za-z0-9.\-]{0,11})\s+(above|below|高于|低于|>=?|<=?)\s*([0-9]{1,6}(?:\.[0-9]{1,4})?)\Z", re.IGNORECASE)
 _CONFIRM = re.compile(r"(?:confirm|确认)(?:\s+([0-9]{4}))?\Z", re.IGNORECASE)
 _SET = re.compile(r"(?:/?set|阈值|门槛)\s+([A-Za-z][A-Za-z0-9]{0,19})\s*=?\s*([0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%?\Z", re.IGNORECASE)

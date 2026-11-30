@@ -89,7 +89,7 @@ def snapshot(runtime, *, limits_editable=False):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "limits_editable": bool(limits_editable), "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "overnight": _overnight(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 
@@ -99,6 +99,16 @@ def _phone_confirm(runtime):
         return PhoneConfirm(runtime).enabled()
     except Exception:
         return False
+
+
+def _overnight(runtime):
+    """What the collector last read in the overnight session. From its own file; the panel reads no market."""
+    from . import overnight
+    from .veighna_bridge import _at
+    try:
+        return overnight.describe(runtime.runtime_dir, now=_at(runtime.clock()))
+    except Exception:
+        return None
 
 
 def _price_alerts(runtime):

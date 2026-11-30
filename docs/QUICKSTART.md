@@ -42,6 +42,7 @@ Send your bot one of these and it answers within seconds. The collector window m
 | `positions` | What the system holds and its result (from the ledger, no live prices) |
 | `tickets` · `ideas` · `system` | The latest tickets, the open research ideas, whether the watch loop runs |
 | `prices` · `price NVDA above 200` | Your price alerts; set one |
+| `stops` · `overnight` | Shares without a stop today; the latest overnight-session prices |
 | `confirm` | Only if you turned it on at the computer: say yes to an order that is waiting, with a one-time code |
 | `help` | This list |
 

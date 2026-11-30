@@ -8,6 +8,10 @@ phone rings once. Nothing is bought or sold.
 What an alert needs to work: the watch loop running with a broker connection
 for quotes, inside trading hours. Without it an alert is only stored, and the
 list says so. A quote older than a minute never triggers anything.
+
+During the overnight session (20:00 to 04:00 New York) the collector looks at
+the same alerts with overnight prices, see ``overnight.py``. It tells the phone
+itself and records the alert as reached with ``reach_overnight``.
 """
 from __future__ import annotations
 
@@ -93,6 +97,21 @@ class PriceAlerts:
         rows = self.rt.db.execute("SELECT * FROM price_alerts WHERE status!=? ORDER BY (status='ACTIVE') DESC, status_at DESC LIMIT ?",
                                   (REMOVED, limit)).fetchall()
         return [self._public(dict(row)) for row in rows]
+
+    def active(self):
+        return [self._public(dict(row)) for row in self.rt.db.execute("SELECT * FROM price_alerts WHERE status=?", (ACTIVE,))]
+
+    def reach_overnight(self, alert_id, seen_price):
+        """Record that the collector saw this alert reached in the overnight session and has told the phone. True if it was still active."""
+        with self.rt._transaction():
+            row = self.rt.db.execute("SELECT * FROM price_alerts WHERE id=? AND status=?", (alert_id, ACTIVE)).fetchone()
+            if row is None:
+                return False
+            self.rt.db.execute("UPDATE price_alerts SET status=?,status_at=?,seen_price=? WHERE id=?", (REACHED, self._stamp(), str(seen_price), alert_id))
+            # Its own kind: the watch loop's notifier has nothing to say about it, the collector already told the phone.
+            self.rt._audit("PRICE_ALERT_OVERNIGHT", {"alert_id": alert_id, "symbol": row["symbol"], "side": row["side"], "price": row["price"],
+                                                     "seen_price": str(seen_price)})
+        return True
 
     def check(self):
         """One look at the active alerts, by the watch loop. Reads quotes; marks what was reached; never an order."""

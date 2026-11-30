@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .runtime import RuntimeConfig, TradingRuntime, resolve_runtime_dir
 
-KINDS = ("positions", "tickets", "ideas", "system", "prices", "stops")
+KINDS = ("positions", "tickets", "ideas", "system", "prices", "stops", "overnight")
 MAX_ROWS = 8
 _VIEW = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}
 
@@ -69,6 +69,37 @@ def set_price_alert(runtime_dir, symbol, side, price, *, open_runtime=None):
             return "没有设置：" + reasons.get(result["reason"], result["reason"])
         words = f"已设置：{symbol} {'高于' if side == 'ABOVE' else '低于'} {price} 时提醒。这只是提醒，不是订单。"
         return words + ("" if alerts.watched() else "\n注意：盯盘循环现在没有运行，它运行并有行情时才会盯这个价位。")
+
+
+def overnight_symbols(runtime_dir, *, open_runtime=None):
+    """What the collector reads in the overnight session beside the two index funds: active price alerts, shares held, the strategy's symbols."""
+    from .price_alerts import PriceAlerts
+    open_runtime = open_runtime or _opener(runtime_dir)
+    if open_runtime is None:
+        return []
+    with open_runtime() as runtime:
+        names = [alert["symbol"] for alert in PriceAlerts(runtime).active()]
+        names += [position["symbol"] for position in runtime.position_book()["positions"] if position["instrument"] == "EQUITY"]
+        return list(dict.fromkeys([*names, *runtime.symbols]))
+
+
+def overnight_alerts(runtime_dir, *, open_runtime=None):
+    from .price_alerts import PriceAlerts
+    open_runtime = open_runtime or _opener(runtime_dir)
+    if open_runtime is None:
+        return []
+    with open_runtime() as runtime:
+        return PriceAlerts(runtime).active()
+
+
+def overnight_reached(runtime_dir, alert_id, seen_price, *, open_runtime=None):
+    """Record an alert the collector saw reached overnight. A note in the ledger; nothing is bought or sold."""
+    from .price_alerts import PriceAlerts
+    open_runtime = open_runtime or _opener(runtime_dir)
+    if open_runtime is None:
+        return False
+    with open_runtime() as runtime:
+        return PriceAlerts(runtime).reach_overnight(alert_id, seen_price)
 
 
 def confirm(runtime_dir, code, *, open_runtime=None):
@@ -138,8 +169,15 @@ def _prices(runtime):
         else:
             lines.append(f"- 已到：{row['symbol']} {side} {row['price']}（当时 {row['seen_price']}）")
     if not watched:
-        lines.append("盯盘循环现在没有运行，价位暂时没有人盯。")
+        lines.append("盯盘循环现在没有运行，白天的价位暂时没有人盯。")
+    lines.append("夜盘（纽约时间 20:00 到 04:00）由采集窗口盯着，用的是 moomoo 夜盘价。")
     return "\n".join(lines)
+
+
+def _overnight(runtime):
+    from . import overnight
+    from .veighna_bridge import _at
+    return overnight.text(runtime.runtime_dir, now=_at(runtime.clock()))
 
 
 def _stops(runtime):
@@ -175,4 +213,4 @@ def _stops(runtime):
     return "\n".join(["⚠ 没有止损的持仓：", *lines[:MAX_ROWS], "止损只在当天有效，隔夜的持仓要重新记一张。记录和确认要在电脑上做。"])
 
 
-_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices, "stops": _stops}
+_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices, "stops": _stops, "overnight": _overnight}
