@@ -71,6 +71,11 @@ def _allowed(args):
     return False
 
 
+def _listed(data, key):
+    """Rows of a position or order list. With nothing to list the real service answers an empty object without the key (seen 2026-11-30)."""
+    return [] if data == {} else _rows(data, key)
+
+
 class CliNotStarted(Exception):
     """The process could not be created at all, so the command did nothing."""
 
@@ -201,9 +206,9 @@ class OfficialCliReader:
         cash["available_cash"] = (str(max(Decimal(0), Decimal(cash["balance"]) - Decimal(cash["hold"])))
                                   if cash["balance"] is not None and cash["hold"] is not None else None)
         positions = [self._position(row) for row in
-                     _rows(self._json("sim", "position", "--account", account_id, "--market", "US"), "positions")]
+                     _listed(self._json("sim", "position", "--account", account_id, "--market", "US"), "positions")]
         orders = parse_order_rows(
-            _rows(self._json("sim", "order", "list", "--account", account_id, "--market", "US"), "orders"), account_id)
+            _listed(self._json("sim", "order", "list", "--account", account_id, "--market", "US"), "orders"), account_id)
         return {"funds": cash, "positions": positions, "orders": orders}
 
     @staticmethod

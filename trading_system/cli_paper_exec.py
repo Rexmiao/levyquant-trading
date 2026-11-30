@@ -377,6 +377,11 @@ class OfficialCliContext:
 
     @staticmethod
     def _list(data, key):
+        if data == {}:
+            # Seen on the real service on 2026-11-30: with no order today, `sim order list`
+            # answers an empty object, without the key. That is an empty list. An answer
+            # that carries anything else but lacks the key is still refused.
+            return []
         rows = data.get(key)
         if not isinstance(rows, list) or len(rows) > 1000 or any(not isinstance(row, dict) for row in rows):
             raise BridgeError("The CLI paper response has an invalid or excessive row list.")

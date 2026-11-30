@@ -14,6 +14,7 @@ In the `scripts` folder of the project, double-click these two files:
 | --- | --- | --- |
 | `start-collector.bat` | Reads the other markets every five minutes, alerts you at your thresholds, and listens to what you send on Telegram | Whenever you want alerts, weekends included |
 | `start-panel.bat` | Opens the panel in your browser | When you want to look or change a setting |
+| `start-watch.bat` | Starts the watch loop on the paper account: it sends the tickets you confirmed and watches your stops. Nothing is sent before you confirm it. The first time on a computer it offers the order-path check (one buy of 1 share at 1 USD on the paper account, cancelled at once) | During regular trading hours, when you want orders sent and stops watched |
 
 Closing a window stops it. They also pause while the computer sleeps.
 

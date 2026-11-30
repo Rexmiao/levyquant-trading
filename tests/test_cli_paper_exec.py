@@ -41,6 +41,7 @@ class FakeBroker:
         self.status_queue = []          # statuses returned by the next `auth status` calls, in order
         self.async_cancel = False       # acknowledge a cancel now, apply it only on complete_cancels()
         self.pending_cancels = []
+        self.omit_empty = False         # as the real service does: an empty list is answered as {} without its key
 
     def __call__(self, argv, timeout):
         assert argv[-2:] == ["--format", "json"] and 0 < timeout <= 60
@@ -54,9 +55,9 @@ class FakeBroker:
         if args[:3] == ("sim", "account", "funds"):
             return self._ok(self.funds)
         if args[:2] == ("sim", "position"):
-            return self._ok({"positions": self.positions})
+            return self._ok({} if self.omit_empty and not self.positions else {"positions": self.positions})
         if args[:3] == ("sim", "order", "list"):
-            return self._ok({"orders": self.orders})
+            return self._ok({} if self.omit_empty and not self.orders else {"orders": self.orders})
         if args[:2] == ("sim", "order") and args[2] in ("buy", "sell"):
             return self._place(args)
         if args[:3] == ("sim", "order", "cancel"):
@@ -169,6 +170,22 @@ def test_fills_are_derived_from_cumulative_quantity_and_only_owned_shares_can_be
         submit(adapter, client_id="I" + "b" * 40, side="SELL", quantity=4)
     sold = submit(adapter, client_id="I" + "c" * 40, side="SELL", quantity=3, price=101)
     assert sold["order_id"] == "7002" and broker.writes()[-1][2] == "sell"
+
+
+def test_an_account_with_no_order_and_no_position_answers_empty_objects_and_still_trades(exe):
+    broker = FakeBroker()
+    broker.orders, broker.positions, broker.omit_empty = [], [], True
+    adapter, broker, saved = build(exe, broker)
+    first = adapter.reconcile()
+    assert first["orders"] == [] and first["foreign_orders_ignored"] == 0 and first["positions_ignored"] == 0
+    receipt = submit(adapter)
+    assert receipt["order_id"] == "7001" and len(adapter.reconcile()["orders"]) == 1
+    # Anything else without the key is still refused, not read as "nothing there".
+    broker.orders, broker.omit_empty = [], False
+    original = broker._ok
+    broker._ok = lambda value: original({"error": "x"} if value == {"orders": []} else value)
+    with pytest.raises(BridgeError):
+        adapter.reconcile()
 
 
 def test_manual_orders_and_positions_are_counted_but_never_adopted_or_sold(exe):
