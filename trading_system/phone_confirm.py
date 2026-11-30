@@ -5,8 +5,13 @@ strategy made, that is waiting for confirmation right now. That is the same
 "yes" the panel gives. The order is then sent by the running watch loop, with
 every usual check and limit.
 
-What it cannot do: record a ticket, change an order, cancel, pause, change the
-mode or the limits. Nothing new can be started from the phone.
+What it cannot do: record a buy, change an order, cancel, pause, change the
+mode or the limits.
+
+One thing can be started from the phone since 2026-11-30, at the owner's
+request: a sell stop for shares this system already holds (``stop_code`` and
+``redeem_stop``). It needs a code of its own, works whether this switch is on
+or off, and can only ever sell what is held, at a level under the last price.
 
 How it is kept narrow:
 - It is off until the owner runs ``phone-confirm on`` on the computer.
@@ -108,16 +113,75 @@ class PhoneConfirm:
         lines.append("发“确认”加四位数字就是同意这一笔。订单由电脑上的盯盘循环发出，照常过所有检查。")
         return "\n".join(lines)
 
-    def redeem(self, code):
+    def stop_code(self, ticket_id, label):
+        """One fresh code for a stop ticket recorded from the phone, or None while codes are locked. Earlier stop codes end."""
+        if self._locked():
+            return None
+        with self.rt._transaction():
+            self.rt.db.execute("DELETE FROM phone_codes WHERE kind='STOP'")
+            code = f"{secrets.randbelow(10000):04d}"
+            while self.rt.db.execute("SELECT 1 FROM phone_codes WHERE code=?", (code,)).fetchone():
+                code = f"{secrets.randbelow(10000):04d}"
+            self.rt.db.execute("INSERT INTO phone_codes VALUES(?,?,?,?,?,0)",
+                               (code, "STOP", ticket_id, label, self._text(self._now() + timedelta(seconds=CODE_SECONDS))))
+            self.rt._audit("PHONE_STOP_OFFERED", {"ticket_id": ticket_id})
+        return code
+
+    def waiting_stops(self):
+        """Tickets a stop code still points at: the stops recorded from the phone and not yet confirmed."""
+        return [row["target"] for row in self.rt.db.execute("SELECT target FROM phone_codes WHERE kind='STOP' AND used=0")]
+
+    def limit_code(self, change, label):
+        """One fresh code for a change of the daily loss limit or the gap rule asked for from the phone. None while locked."""
+        if self._locked():
+            return None
+        with self.rt._transaction():
+            self.rt.db.execute("DELETE FROM phone_codes WHERE kind='LIMIT'")
+            code = f"{secrets.randbelow(10000):04d}"
+            while self.rt.db.execute("SELECT 1 FROM phone_codes WHERE code=?", (code,)).fetchone():
+                code = f"{secrets.randbelow(10000):04d}"
+            self.rt.db.execute("INSERT INTO phone_codes VALUES(?,?,?,?,?,0)",
+                               (code, "LIMIT", json.dumps(change, sort_keys=True), label, self._text(self._now() + timedelta(seconds=CODE_SECONDS))))
+            self.rt._audit("PHONE_LIMIT_OFFERED", {"names": sorted(change)})
+        return code
+
+    def _change_limit(self, target, label):
+        """Write the change a LIMIT code stands for into the owner's limits file. Only the two numbers that say when to stop."""
+        import os
+        from pathlib import Path
+        from . import limits_file
+        try:
+            change = json.loads(target)
+            if not isinstance(change, dict) or not change or not set(change) <= set(limits_file.SOFT):
+                raise ValueError
+            path = Path(os.environ["TRADING_LIMITS_FILE"]) if os.environ.get("TRADING_LIMITS_FILE") else limits_file.default_path()
+            limits_file.change(path, change)
+        except limits_file.LimitsError as error:
+            return "没有修改：" + error.code
+        except (ValueError, TypeError):
+            return "没有修改：这个确认码对应的内容读不出来。"
+        with self.rt._transaction():
+            self.rt._audit("LIMITS_FILE_CHANGED", {**change, "from": "phone"})
+        return f"已修改：{label}\n盯盘循环会在半分钟内用上新数字，不用重启。"
+
+    def redeem_stop(self, code):
+        """Yes to what this code of the phone's own belongs to: a stop for shares held, or a change of the two soft limits.
+
+        Does not need the switch. A stop only sells what is already held, and
+        the two limits only say when to stop.
+        """
+        return self.redeem(code, only=("STOP", "LIMIT"))
+
+    def redeem(self, code, *, only=None):
         """Say yes to the one item this code belongs to."""
-        if not self.enabled():
+        if only is None and not self.enabled():
             return OFF_TEXT
         if self._locked():
             return "错误的确认码太多，手机确认已暂时关闭十五分钟。可以在电脑上确认。"
         now = self._now()
         with self.rt._transaction():
             row = self.rt.db.execute("SELECT * FROM phone_codes WHERE code=?", (code,)).fetchone() if isinstance(code, str) else None
-            if row is None or row["used"] or row["expires"] <= self._text(now):
+            if row is None or row["used"] or row["expires"] <= self._text(now) or (only is not None and row["kind"] not in only):
                 self.rt.db.execute("DELETE FROM phone_wrong WHERE at<?", (self._text(now - timedelta(seconds=WRONG_WINDOW_SECONDS)),))
                 self.rt.db.execute("INSERT INTO phone_wrong VALUES(?)", (self._text(now),))
                 if self.rt.db.execute("SELECT COUNT(*) FROM phone_wrong").fetchone()[0] >= MAX_WRONG:
@@ -130,7 +194,9 @@ class PhoneConfirm:
             self.rt.db.execute("UPDATE phone_codes SET used=1 WHERE code=?", (code,))
             self.rt._audit("PHONE_CONFIRM_USED", {"kind": row["kind"], "target": row["target"]})
         kind, target, label = row["kind"], row["target"], row["label"]
-        if kind == "TICKET":
+        if kind == "LIMIT":
+            return self._change_limit(target, label)
+        if kind in ("TICKET", "STOP"):
             result = self.rt.desk.confirm(target)
             if result.get("confirmation"):
                 return f"没有确认：{result['confirmation']}"

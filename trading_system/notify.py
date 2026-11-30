@@ -95,12 +95,18 @@ def _post(token, method, body, timeout=TIMEOUT_SECONDS):
     return answer
 
 
-def send(settings, text, *, urgent=False, post=None):
-    """Send one notice. ``urgent`` rings; anything else arrives silently."""
+def send(settings, text, *, urgent=False, post=None, buttons=None):
+    """Send one notice. ``urgent`` rings; anything else arrives silently.
+
+    ``buttons`` puts buttons under the message: [(label, data)]. Tapping one
+    sends ``data`` back to the bot, which the command listener reads.
+    """
     if not isinstance(text, str) or not text.strip():
         raise NotifyError("NOTIFY_EMPTY_MESSAGE")
     body = {"chat_id": settings["chat_id"], "text": text[:MAX_TEXT], "disable_notification": not urgent,
             "disable_web_page_preview": True}
+    if buttons:
+        body["reply_markup"] = {"inline_keyboard": [[{"text": str(label)[:40], "callback_data": str(data)[:60]} for label, data in buttons]]}
     (post or _post)(settings["bot_token"], "sendMessage", body)
     return True
 
@@ -147,6 +153,14 @@ def message_for(kind, payload):
         return True, "⚠️ 收盘前的撤单作业出错，系统的挂单可能没有撤掉，请在 App 中核对。"
     if kind == "CLOSE_OF_DAY_PENDING":
         return True, f"⚠️ 收盘前仍有 {_clip(payload.get('unconfirmed'), 6)} 张本系统的订单没有确认结束，请在 App 中核对。"
+    if kind == "TICKET_STATUS" and status == "CANCELLED":
+        gone = payload.get("stop_withdrawn")
+        if not isinstance(gone, dict):
+            return None
+        what = f"{_clip(gone.get('symbol'), 16)} {_clip(gone.get('quantity'), 8)} 股"
+        if gone.get("was_watching") is True:
+            return True, f"🔓 一张止损被撤回了：{what}现在没有止损在盯。如果这不是你想要的，请在电脑上重新记一张。"
+        return False, f"🔓 一张还在等买入成交的止损被撤回了（{what}）：买入成交后不会有止损。"
     if kind == "TICKET_STATUS" and status == "NOT_ARMED":
         if "NOT protected" in reason:
             return True, "⚠️ 买入只成交了一部分就结束了，配套的止损和目标价没有启动：这些股票现在没有在保护（没有止损），请查看面板。"

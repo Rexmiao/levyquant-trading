@@ -57,6 +57,8 @@ def parser():
                                                "one sell only, whichever is reached first")
     ticket.add_argument("--after", dest="after_ticket", help="On a SELL stop: the id of a buy ticket; this one starts watching only "
                                                              "once that buy is filled in full")
+    ticket.add_argument("--not-before", dest="not_before", help="On a limit order: a time of today in New York, as HH:MM inside regular "
+                                                                 "hours. After you confirm it the order waits and is sent at that time")
     ticket.add_argument("--exit-stop", help="On a BUY limit: also record the sell ticket that waits for this buy, with this stop price")
     ticket.add_argument("--exit-target", help="With --exit-stop: the target price of that sell ticket")
     ticket.add_argument("--instrument", dest="instrument_type", choices=["EQUITY", "OPTION"], default="EQUITY",
@@ -172,6 +174,22 @@ def parser():
                                            "the ticket commands; it never contacts a broker and never changes the mode")
     panel.add_argument("--port", type=int, default=8766)
     panel.add_argument("--no-browser", action="store_true", help="Do not open the browser; just print the address")
+    panel.add_argument("--app-window", action="store_true", help="Show the panel in a window of its own (Edge or Chrome, no address "
+                                                                 "bar); the default browser when neither is installed")
+    guard = commands.add_parser("protect", help="Record one sell stop for the shares of a symbol this system holds: by stop price or by the "
+                                                "most they may lose. A ticket like any other: confirm it with ticket-confirm")
+    guard.add_argument("--symbol", dest="protect_symbol", required=True)
+    level = guard.add_mutually_exclusive_group(required=True)
+    level.add_argument("--stop-price", dest="protect_stop", help="The stop price per share")
+    level.add_argument("--max-loss", dest="protect_loss", help="The most these shares may lose in USD, counted from their average cost")
+    guard.add_argument("--today-only", dest="protect_today", action="store_true",
+                       help="End the stop with today's close. Without this it stays across trading days until it fires or is withdrawn")
+    looking = commands.add_parser("review", help="Read-only: what the ledger recorded on one New York date and what needs a look")
+    looking.add_argument("--date", dest="review_date", help="YYYY-MM-DD; default is today in New York")
+    looking.add_argument("--json", dest="review_json", action="store_true", help="The facts as JSON instead of the text")
+    every = commands.add_parser("start-all", help="Open the start file of each everyday part that is not running yet: collector, watch "
+                                                  "loop, quote recorder, panel. Changes no setting and records no order")
+    every.add_argument("--status", dest="parts_status", action="store_true", help="Only say which parts are running; start nothing")
     check = commands.add_parser("market-check", help="Read-only: fetch real 5-minute bars through the official CLI for one moment "
                                                      "and report coverage. No journal entry, no account access, no order")
     check.add_argument("--as-of", help="UTC moment such as 2026-11-27T17:00:10Z; default is now. Only the most recent session "
@@ -183,6 +201,11 @@ def parser():
     commands.add_parser("auth-status", help="Static paper-authorization evidence checklist; no login, credentials or requests")
     commands.add_parser("capture-once")
     commands.add_parser("status")
+    recorder = commands.add_parser("quote-record", help="Read-only: record the quotes of the watched symbols every few seconds into "
+                                                         "<runtime>/quotes/<date>.csv. Uses --paper-cli or TRADING_PAPER_CLI")
+    recorder.add_argument("--every", type=int, default=5, help="Seconds between two reads, 2 or more (default 5)")
+    recorder.add_argument("--add", dest="record_symbols", default="", help="More symbols to record, comma-separated, such as MU,AMD")
+    recorder.add_argument("--status", dest="record_status", action="store_true", help="Only say what was recorded today")
     commands.add_parser("reconcile", help="Read/recover owned paper order state; never dispatch old proposals")
     watch = commands.add_parser("watch", help="Foreground loop only; no service or scheduled task is installed")
     watch.add_argument("--max-cycles", type=int)
@@ -221,11 +244,13 @@ def _collector_side_jobs(folder):
             overnight.round_once(folder, now=now, send=push, symbols=lambda: phone_view.overnight_symbols(folder),
                                  reader=lambda names: overnight.read(configured_executable(), names),
                                  active_alerts=lambda: phone_view.overnight_alerts(folder),
-                                 mark_reached=lambda alert_id, price: phone_view.overnight_reached(folder, alert_id, price))
+                                 mark_reached=lambda alert_id, price: phone_view.overnight_reached(folder, alert_id, price),
+                                 stop_levels=lambda: phone_view.overnight_stop_levels(folder))
         except Exception as error:
             print(json.dumps({"overnight_failed": type(error).__name__}), flush=True)
         companion.morning_brief(folder, now=now, send=push, sections=[
-            lambda: phone_view.text(folder, "system"), lambda: phone_view.text(folder, "positions"),
+            lambda: phone_view.text(folder, "system"),
+            lambda: phone_view.text(folder, "positions", quotes=lambda names: overnight.last_prices(configured_executable(), names)),
             lambda: overnight.text(folder, now=now, brief=True),
             lambda: phone_view.text(folder, "stops"), lambda: phone_view.text(folder, "tickets"), lambda: phone_view.text(folder, "ideas"),
             lambda: telegram_commands.describe(folder, now)])
@@ -371,9 +396,15 @@ def main(argv=None):
                             # One listener per bot: two would take each other's messages and the owner would get no answer.
                             listener_lock = single.hold(Path(notify.settings_path()).with_name("telegram-listener.lock"))
                         if settings is not None:
-                            from trading_system import phone_view
+                            from trading_system import overnight, phone_view
+                            from trading_system.cli_paper_read import configured_executable as _quote_cli
+                            # The positions view reads one market-data quote for a price; no account is read.
+                            _last = lambda names: overnight.last_prices(_quote_cli(), names)
                             listen = lambda seconds: telegram_commands.listen(
-                                folder, seconds, settings=settings, view=lambda what: phone_view.text(folder, what),
+                                folder, seconds, settings=settings, view=lambda what: phone_view.text(folder, what, quotes=_last),
+                                stop=lambda symbol, basis, value: phone_view.set_stop(folder, symbol, basis, value, quotes=_last),
+                                stop_confirm=lambda code: phone_view.confirm_stop(folder, code),
+                                limit=lambda name, value: phone_view.request_limit(folder, name, value),
                                 price_alert=lambda symbol, side, price: phone_view.set_price_alert(folder, symbol, side, price),
                                 confirm=lambda code: phone_view.confirm(folder, code))
                     except Exception:
@@ -387,6 +418,38 @@ def main(argv=None):
                      "reason": str(error)[:200], "orders_submitted": False}
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if value["status"].startswith("EXTERNAL_") and value["status"] != "EXTERNAL_SNAPSHOT_FAILED" else 1
+    if args.command == "review":
+        from trading_system import day_review
+        try:
+            if args.review_json:
+                print(json.dumps(day_review.review(args.runtime_dir, day=args.review_date), ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                sys.stdout.buffer.write((day_review.text(args.runtime_dir, day=args.review_date) + "\n").encode("utf-8"))
+                sys.stdout.flush()
+        except Exception as error:
+            print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}))
+            return 1
+        return 0
+    if args.command == "start-all":
+        from trading_system import launcher
+        try:
+            value = launcher.start(args.runtime_dir, Path(__file__).resolve().parents[1] / "scripts", status_only=args.parts_status)
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] != "FAILED" else 1
+    if args.command == "quote-record":
+        from trading_system import quote_recorder
+        from trading_system.cli_paper_read import configured_executable
+        try:
+            extra = tuple(name.strip().upper() for name in args.record_symbols.split(",") if name.strip())
+            value = quote_recorder.main(args.runtime_dir, configured_executable(args.paper_cli), every=args.every, extra_symbols=extra,
+                                        status_only=args.record_status)
+        except Exception as error:
+            value = {"status": "FAILED", "error_type": type(error).__name__, "code": getattr(error, "code", None),
+                     "reason": str(error)[:200], "orders_submitted": False}
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if value["status"] != "FAILED" else 1
     if args.command in ("vol-history", "vol-compare"):
         from trading_system.runtime import resolve_runtime_dir
         from trading_system.volatility_data import vol_compare, vol_history
@@ -450,8 +513,8 @@ def main(argv=None):
             print(json.dumps({"status": "PANEL_READY", "address": address, "stop": "Ctrl+C",
                               "reaches_broker": False, "limits_loaded": policy is not None}, indent=2), flush=True)
             if not args.no_browser:
-                import webbrowser
-                webbrowser.open(address)
+                from trading_system import launcher
+                launcher.open_window(address, app=args.app_window)
         try:
             from trading_system.runtime import resolve_runtime_dir
             if not (resolve_runtime_dir(args.runtime_dir) / "journal.sqlite3").is_file():
@@ -489,6 +552,9 @@ def main(argv=None):
             return 0
         with ExitStack() as stack:
             runtime = stack.enter_context(runtime_type(config))
+            if args.policy:
+                # A running watch loop takes up a changed daily loss limit or gap rule from this file without a restart.
+                runtime.limits_path = Path(args.policy)
             # While a watch loop is running it owns the account. A confirmation from
             # this second process is handed to that loop instead of dispatching here.
             # With the official CLI configured, bars and quotes come from it, with the
@@ -518,6 +584,8 @@ def main(argv=None):
                 # The per-order limits come from the user's policy file; without one, one share and 1000 USD.
                 adapter = build_cli_paper_adapter(configured_executable(args.paper_cli),
                     max_order_notional=float(policy.max_notional_per_order) if policy else 1000)
+                # The margin switch of the user's limits file; off without one. Read at start, like every other limit.
+                adapter.use_buying_power = bool(policy is not None and policy.use_margin)
                 if getattr(adapter, "status", "NOT_CONFIGURED") in {"READY", "SUBMISSION_UNKNOWN"}:
                     if args.paper_account_id is not None and args.paper_account_id != adapter.account_id:
                         raise ValueError("The given paper ID does not match the account selected through the official CLI.")
@@ -574,11 +642,14 @@ def main(argv=None):
                          else runtime.confirm(args.proposal_id))
             elif args.command == "resolve-missing":
                 value = runtime.resolve_missing(args.client_id)
+            elif args.command == "protect":
+                value = runtime.desk.protect(args.protect_symbol, stop_price=args.protect_stop, max_loss=args.protect_loss,
+                                             today_only=args.protect_today)
             elif args.command == "ticket":
                 fields = {"symbol": args.ticket_symbol, "side": args.side, "quantity": args.quantity,
                           "order_type": args.order_type, "max_notional": args.max_notional}
                 for name in ("limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "open_close",
-                             "target_price", "after_ticket"):
+                             "target_price", "after_ticket", "not_before"):
                     if getattr(args, name) is not None:
                         fields[name] = getattr(args, name)
                 if args.instrument_type != "EQUITY":

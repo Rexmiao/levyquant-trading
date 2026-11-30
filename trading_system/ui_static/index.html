@@ -95,6 +95,8 @@
               <input name="limit_offset" type="text" inputmode="decimal"></label>
             <label data-for="STOP STOP_LIMIT TRAILING_STOP TRAILING_STOP_LIMIT" data-side="SELL"><span data-i18n="f.target">Target price (USD), optional</span>
               <input name="target_price" type="text" inputmode="decimal"></label>
+            <label data-for="LIMIT"><span data-i18n="f.notbefore">Send no earlier than (New York time, HH:MM), optional</span>
+              <input name="not_before" type="text" inputmode="numeric" maxlength="5" placeholder="09:45"></label>
             <label data-for="LIMIT" data-side="BUY"><span data-i18n="f.exitstop">Then: stop price (USD), optional</span>
               <input name="exit_stop" type="text" inputmode="decimal"></label>
             <label data-for="LIMIT" data-side="BUY"><span data-i18n="f.exittarget">Then: target price (USD), optional</span>
@@ -122,9 +124,12 @@
               <label><span data-i18n="limits.max_working_orders">Working buy orders at once</span><input name="max_working_orders" type="number" min="1" step="1"></label>
               <label><span data-i18n="limits.order_quantity">Shares the strategy trades</span><input name="order_quantity" type="number" min="1" step="1"></label>
               <label><span data-i18n="limits.max_daily_loss_edit">Stop new buys after losing (USD a day; empty for none)</span><input name="max_daily_loss" type="text" inputmode="decimal"></label>
+              <label><span data-i18n="limits.stop_gap_edit">After a gap, still sell down to this many percent under the stop (empty: sell at the stop's own limit only)</span><input name="stop_gap_percent" type="text" inputmode="decimal"></label>
+              <label><span data-i18n="limits.use_margin_edit">Use margin for stock buys</span><select name="use_margin"><option value="off" data-i18n="limits.margin.off">Off: cash only</option><option value="on" data-i18n="limits.margin.on">On: up to the broker's buying power</option></select></label>
             </div>
             <p class="actions"><button type="submit" data-i18n="limits.save">Save the limits</button></p>
           </form>
+          <p class="fine" data-i18n="limits.margin.note">Margin is off unless you switch it on. When on, a stock buy from a ticket is checked against the long buying power the broker states for the paper account instead of against cash; the limits above still apply, and a loss can then be larger than your cash. Options and the strategy's own orders use cash either way.</p>
           <p class="fine" data-i18n="limits.restart">Saved to your limits file and used by this panel at once. A watch loop that is already running keeps its old limits until you restart it.</p>
           <p class="fine" id="limits-answer" aria-live="polite"></p>
         </details>
@@ -133,11 +138,26 @@
       <section class="panel" id="book">
         <h2 data-i18n="book.title">Positions and result</h2>
         <div id="book-body"></div>
+        <form id="protect-form" autocomplete="off" hidden>
+          <h3 data-i18n="protect.title">Set a stop for shares you hold</h3>
+          <div class="grid">
+            <label><span data-i18n="protect.symbol">Stock</span><select name="symbol"></select></label>
+            <label><span data-i18n="protect.basis">Set it by</span><select name="basis"><option value="stop_price" data-i18n="protect.by.price">Stop price per share (USD)</option><option value="max_loss" data-i18n="protect.by.loss">The most these shares may lose (USD)</option></select></label>
+            <label><span data-i18n="protect.value">Amount</span><input name="value" type="text" inputmode="decimal" required></label>
+            <label><span data-i18n="protect.lasts">It lasts</span><select name="lasts"><option value="kept" data-i18n="protect.lasts.kept">Until it fires or you withdraw it</option><option value="today" data-i18n="protect.lasts.today">Today only</option></select></label>
+          </div>
+          <p class="actions"><button type="submit" data-i18n="protect.record">Record this stop</button></p>
+          <p class="fine" data-i18n="protect.note">This records a sell stop for every share of that stock the system holds and no stop of today covers. A loss is counted from the average cost and turned into a stop price. It is a ticket: nothing watches until you confirm it under Tickets. Kept across days, it is still watched in regular hours only and only while the watch loop runs; a price that opens under it fires at the open. A fired stop can fill worse than the stop price or not at all.</p>
+          <div id="protect-answer" aria-live="polite"></div>
+        </form>
       </section>
 
       <section class="panel" id="report">
         <h2 data-i18n="report.title">Daily report</h2>
         <div id="report-body"></div>
+        <h3 data-i18n="review.title">Review of the day</h3>
+        <p class="fine" data-i18n="review.note">What the ledger recorded today and what needs a look. Read-only. The same text answers "review" on the phone and the review command.</p>
+        <pre class="report" id="review-body"></pre>
       </section>
 
       <section class="panel" id="events">
@@ -248,6 +268,10 @@
       <button type="submit" data-i18n="ven.addbutton">Add</button>
     </form>
     <p id="external-answer" class="fine" aria-live="polite"></p>
+    <h3 data-i18n="qr.title">Quote recording</h3>
+    <p class="fine" data-i18n="qr.note">Every five seconds, the quotes of SPY, QQQ, the shares the system holds, the strategy's symbols and the symbols with a price alert are read and saved on this computer, for study later. Market data only. Start it by double-clicking scripts\start-quotes.bat; close its window to stop.</p>
+    <p id="qr-state"></p>
+    <p class="fine mono" id="qr-file"></p>
   </section>
 </main>
 <footer>

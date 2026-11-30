@@ -28,7 +28,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", 
          "/style.css": ("style.css", "text/css; charset=utf-8"), "/favicon.svg": ("favicon.svg", "image/svg+xml")}
 MAX_BODY = 16 * 1024
 TICKET_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price", "trail_type",
-                 "trail_value", "limit_offset", "instrument_type", "open_close", "target_price")
+                 "trail_value", "limit_offset", "instrument_type", "open_close", "target_price", "not_before")
 _UNKNOWN = ("SUBMITTING", "SUBMISSION_UNKNOWN", "PERSISTENCE_FAILED")
 
 
@@ -89,7 +89,7 @@ def snapshot(runtime, *, limits_editable=False):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "limits_editable": bool(limits_editable), "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "overnight": _overnight(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "overnight": _overnight(runtime), "quote_record": _quote_record(runtime), "review": _review(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 
@@ -107,6 +107,29 @@ def _overnight(runtime):
     from .veighna_bridge import _at
     try:
         return overnight.describe(runtime.runtime_dir, now=_at(runtime.clock()))
+    except Exception:
+        return None
+
+
+def _review(runtime):
+    """The review of today from the ledger, in words. Read-only; None when it cannot be built."""
+    from . import day_review
+    from .veighna_bridge import _at
+    try:
+        now = _at(runtime.clock())
+        return {"date": day_review.review(runtime.runtime_dir, now=now)["date"], "text": day_review.text(runtime.runtime_dir, now=now)}
+    except Exception:
+        return None
+
+
+def _quote_record(runtime):
+    """What the quote recorder wrote today and whether it runs. From its own file; the panel reads no market and starts nothing."""
+    from . import quote_recorder
+    from .veighna_bridge import _at
+    try:
+        shown = quote_recorder.describe(runtime.runtime_dir, now=_at(runtime.clock()))
+        return {"running": quote_recorder.running(runtime.runtime_dir), "lines_today": shown["lines_today"],
+                "newest_line_age_seconds": shown["newest_line_age_seconds"], "file": shown["file"]}
     except Exception:
         return None
 
@@ -178,6 +201,12 @@ def _act(runtime, action, body):
         if result["status"] == "REJECTED":
             return {"status": "REJECTED", "reason": result["reason"], **({"warning": result["note"]} if "note" in result else {})}
         return {**result["entry"], "exit_ticket_id": result["exit"]["ticket_id"], "exit_order": result["exit"]["order"]}
+    if action == "protect":
+        # A sell stop for shares the system holds, by stop price or by the most they may lose. A ticket: it still waits for confirmation.
+        if not isinstance(body, dict) or not {"symbol"} < set(body) <= {"symbol", "stop_price", "max_loss", "today_only"}:
+            return {"status": "REJECTED", "reason": "UNKNOWN_TICKET_FIELD"}
+        return runtime.desk.protect(body.get("symbol"), stop_price=body.get("stop_price"), max_loss=body.get("max_loss"),
+                                    today_only=body.get("today_only", False))
     if action in ("ticket-confirm", "ticket-cancel", "confirm"):
         identifier = body.get("id")
         if not isinstance(identifier, str) or not 1 <= len(identifier) <= 80:
@@ -185,6 +214,9 @@ def _act(runtime, action, body):
         if action == "ticket-confirm":
             return runtime.desk.confirm(identifier)
         if action == "ticket-cancel":
+            # One click must not take a stop away from shares: the panel asks first and then says so here.
+            if body.get("sure") is not True and runtime.desk.guards_shares(identifier):
+                return {"status": "REJECTED", "reason": "WITHDRAWING_A_STOP_NEEDS_A_SECOND_YES"}
             return runtime.desk.cancel(identifier)
         # A strategy proposal is only ever queued for the watch loop, which owns the account.
         return _without_policy(runtime.request_confirmation(identifier))

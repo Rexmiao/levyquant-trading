@@ -315,7 +315,13 @@ class OfficialCliContext:
             available = str(max(Decimal(0), _decimal(balance, "cash balance", minimum=Decimal("-1e15"))
                                 - _decimal(hold, "cash hold")))
         assets = str(_decimal(assets, "USD equity")) if assets not in _EMPTY else None
-        return 0, [{"us_cash": available, "total_assets": assets,
+        # The long buying power as the service states it. Used only when the user's margin switch is on.
+        power = data.get("max_power_long")
+        try:
+            power = str(_decimal(power, "buying power")) if power not in _EMPTY else None
+        except BridgeError:
+            power = None
+        return 0, [{"us_cash": available, "total_assets": assets, "buying_power": power,
                     "cash_source": "max(0,balance-hold); buying power is not cash"}]
 
     def position_list_query(self, **kwargs):

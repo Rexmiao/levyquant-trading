@@ -93,11 +93,11 @@ def session(now, *, closed_period=None):
     return (start, end) if start <= now < end else None
 
 
-def read(executable, symbols, *, runner=None, clock=None):
-    """One read of the overnight fields: {symbol: {"price", "volume", "change_percent"}}. Symbols without a price are left out."""
+def _quote_rows(executable, symbols, runner, clock):
+    """(symbols asked for, the provider's quote rows) from one quote command, after the token check."""
     symbols = [symbol for symbol in dict.fromkeys(symbols) if isinstance(symbol, str) and _SYMBOL.fullmatch(symbol)][:MAX_SYMBOLS]
     if not symbols:
-        return {}
+        return [], []
     try:
         reader = _Reader(executable, runner=runner, clock=clock)
         grant = reader.verify_grant()
@@ -111,6 +111,33 @@ def read(executable, symbols, *, runner=None, clock=None):
         configured = error.code in ("CLI_PATH_NOT_EXPLICIT", "CLI_PATH_REFUSED", "CLI_NOT_FOUND", "CLI_UNAVAILABLE", "TRADE_PERMISSION_PRESENT",
                                     "TRADE_OR_ACCOUNT_SCOPE_PRESENT", "UNEXPECTED_SCOPE", "CLI_STATUS_INVALID")
         raise OvernightError("NOT_CONFIGURED" if configured else "READ_FAILED") from None
+    return symbols, rows
+
+
+def last_prices(executable, symbols, *, runner=None, clock=None):
+    """One read of the last regular-session price and the provider's time for it: {symbol: {"price", "at"}}.
+
+    This is the price of the regular session, not of the pre-market, the
+    after-hours or the overnight session. ``at`` is None when the provider
+    gave no usable time.
+    """
+    symbols, rows = _quote_rows(executable, symbols, runner, clock)
+    found = {}
+    for row in rows:
+        code = row.get("code") if isinstance(row, dict) else None
+        symbol = code[3:] if isinstance(code, str) and code.startswith("US.") else None
+        price = row.get("last_price") if symbol in symbols and symbol not in found else None
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
+            continue
+        stamp = row.get("data_time")
+        at = datetime.fromtimestamp(stamp / 1000, timezone.utc) if type(stamp) is int and 946684800000 <= stamp <= 4102444800000 else None
+        found[symbol] = {"price": format(Decimal(str(price)), "f"), "at": at}
+    return found
+
+
+def read(executable, symbols, *, runner=None, clock=None):
+    """One read of the overnight fields: {symbol: {"price", "volume", "change_percent"}}. Symbols without a price are left out."""
+    symbols, rows = _quote_rows(executable, symbols, runner, clock)
     found = {}
     for row in rows:
         code = row.get("code") if isinstance(row, dict) else None
@@ -162,8 +189,23 @@ def alert_text(alert, price):
             + "夜盘成交少、买卖价差大。这只是提醒，不是订单。")
 
 
-def round_once(runtime_dir, *, now, symbols, reader, send, active_alerts=None, mark_reached=None, closed_period=None):
+def stop_text(level, price):
+    if level.get("armed"):
+        return (f"🌙 {level['symbol']} 夜盘价 {price}，已经低于你的止损价 {level['price']}（本系统持有 {level['quantity']} 股）。"
+                "这张止损跨日有效，但只在常规交易时段盯盘，夜盘里系统不会卖出：模拟账户不能在夜盘下单。"
+                "如果开盘时价格仍在止损价之下，止损会在开盘时触发，成交价是当时的市价附近，可能比止损价低很多，也可能不成交。这只是提醒。")
+    return (f"🌙 {level['symbol']} 夜盘价 {price}，已经低于你上一个交易日的止损价 {level['price']}（本系统持有 {level['quantity']} 股）。"
+            "那张止损收盘后已经失效，夜盘里系统不会卖出：模拟账户不能在夜盘下单。夜盘成交少、买卖价差大。"
+            "这只是提醒；开盘后要不要卖、要不要重新记一张止损，由你决定。")
+
+
+def round_once(runtime_dir, *, now, symbols, reader, send, active_alerts=None, mark_reached=None, closed_period=None, stop_levels=None):
     """One round of the collector. Reads only while an overnight session is on.
+
+    ``stop_levels`` returns the stops of the last trading day for shares still
+    held: {"symbol", "price", "quantity"}. A confirmed overnight price at or
+    under one of them rings the phone once that night. Nothing is sold: the
+    stop ended with the day and the paper account takes no overnight order.
 
     ``symbols`` returns what to read, ``reader`` reads it, ``active_alerts``
     returns the active price alerts and ``mark_reached`` records one as reached.
@@ -219,7 +261,23 @@ def round_once(runtime_dir, *, now, symbols, reader, send, active_alerts=None, m
             send(alert_text(alert, price), True)             # if this raises, the alert stays active for the next round
             mark_reached(alert["alert_id"], price)
             reached.append(alert["alert_id"])
-    return {"status": "OVERNIGHT_READ", "session_start": start, "read": sorted(readings), "confirmed": sorted(confirmed), "reached": reached}
+    under = []
+    if confirmed and stop_levels is not None and send is not None:
+        told = state.setdefault("stops_told", {})
+        for level in stop_levels():
+            symbol, price = level.get("symbol"), confirmed.get(level.get("symbol"))
+            try:
+                below = price is not None and Decimal(price) <= Decimal(str(level["price"]))
+            except (InvalidOperation, KeyError, TypeError):
+                below = False
+            if not below or told.get(symbol) == str(level["price"]):
+                continue
+            send(stop_text(level, price), True)              # if this raises, nothing is remembered and the next round tries again
+            told[symbol] = str(level["price"])
+            _save(runtime_dir, state)
+            under.append(symbol)
+    return {"status": "OVERNIGHT_READ", "session_start": start, "read": sorted(readings), "confirmed": sorted(confirmed), "reached": reached,
+            "under_last_stop": under}
 
 
 def describe(runtime_dir, *, now, closed_period=None):

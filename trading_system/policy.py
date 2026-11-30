@@ -249,6 +249,15 @@ class StrategyPolicy:
     # The most this system may be down in one New York day, in USD, before it stops opening
     # anything new for the rest of that day. None means no such stop.
     max_daily_loss: str | None = None
+    # User decision 2026-11-30: off unless the user switches it on. When on, a stock buy from a ticket is checked
+    # against the long buying power the broker states for the paper account instead of against cash. Every other
+    # limit stays as it is. Options and the strategy's own sizing use cash either way.
+    use_margin: bool = False
+    # User decision 2026-11-30. When a sell stop fires after the price has already fallen through the usual protected
+    # limit (a gap), the sell is priced from the price then seen instead of from the stop, as long as that price is no
+    # more than this many percent under the stop. Further down nothing is sold and the owner is told. None keeps the
+    # earlier behaviour: the limit is always set from the stop, and after a gap it does not fill.
+    stop_gap_percent: str | None = None
 
     def __post_init__(self):
         if isinstance(self.options, dict):
@@ -258,6 +267,9 @@ class StrategyPolicy:
         if self.max_daily_loss is not None and (not isinstance(self.max_daily_loss, str) or not _DECIMAL.fullmatch(self.max_daily_loss)
                                                 or not 0 < Decimal(self.max_daily_loss) <= MAX_NOTIONAL):
             _fail("INVALID_DAILY_LOSS_LIMIT")
+        if self.stop_gap_percent is not None and (not isinstance(self.stop_gap_percent, str) or not re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,2})?", self.stop_gap_percent)
+                                                  or not 0 < Decimal(self.stop_gap_percent) <= 20):
+            _fail("INVALID_STOP_GAP_PERCENT")
         if (type(self.order_quantity) is not int or type(self.max_quantity_per_order) is not int
                 or not 1 <= self.order_quantity <= self.max_quantity_per_order):
             _fail("INVALID_POLICY_QUANTITY")
@@ -270,7 +282,7 @@ class StrategyPolicy:
             _fail("INVALID_POLICY_NOTIONAL")
         if type(self.max_working_orders) is not int or not 1 <= self.max_working_orders <= 100:
             _fail("INVALID_POLICY_WORKING_ORDERS")
-        for name in ("flatten_before_close", "allow_extended_hours", "allow_short", "cancel_unfilled_before_close"):
+        for name in ("flatten_before_close", "allow_extended_hours", "allow_short", "cancel_unfilled_before_close", "use_margin"):
             if type(getattr(self, name)) is not bool:
                 _fail("INVALID_POLICY_FLAG")
         if self.stop_child not in STOP_CHILD_MODES:
@@ -301,7 +313,11 @@ class StrategyPolicy:
             _fail("INVALID_POLICY_FIELDS")
 
     def to_dict(self):
-        result = {field.name: getattr(self, field.name) for field in fields(self) if field.name not in ("options", "max_daily_loss")}
+        result = {field.name: getattr(self, field.name) for field in fields(self) if field.name not in ("options", "max_daily_loss", "use_margin", "stop_gap_percent")}
+        if self.stop_gap_percent is not None:
+            result["stop_gap_percent"] = self.stop_gap_percent       # left out when absent, like the others
+        if self.use_margin:
+            result["use_margin"] = True                              # left out when off, so every policy without it keeps its identity
         if self.max_daily_loss is not None:
             result["max_daily_loss"] = self.max_daily_loss           # left out when absent, like the options part
         if self.options is not None:

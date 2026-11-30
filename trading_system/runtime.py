@@ -34,6 +34,9 @@ TERMINAL = {"FILLED_ALL", "CANCELLED_ALL", "CANCELLED_PART", "FAILED", "DISABLED
 STRATEGY_ID = "rth_momentum6"
 # A watch loop wakes at least every 30 seconds; a heartbeat older than this means it is not running.
 WATCH_HEARTBEAT_SECONDS = 120
+# A provider corrects the volume of a finished bar a little, minutes or hours later (seen 2026-11-30: 0.011% and one share).
+# Up to this share of the volume first observed, the first value is kept and the capture goes on. Prices are never tolerated.
+VOLUME_REVISION_TOLERANCE = 0.005
 # After the close the job keeps confirming cancels and correcting the day's report for this long.
 CLOSE_FOLLOW_UP_HOURS = 6
 
@@ -387,6 +390,7 @@ class TradingRuntime:
             try:
                 frame, provenance = self.market_source.read_completed(
                     [*self.symbols, self.benchmark], as_of, self.runtime_dir)
+                frame, kept_first = self._keep_first_observed_volume(frame)
                 frame, canonical = self._validated_snapshot(frame, state, as_of)
             except Exception as error:
                 return self._outcome("CAPTURE_FAILED", {"error_type": type(error).__name__,
@@ -397,6 +401,10 @@ class TradingRuntime:
             try:
                 with self._transaction():
                     self._assert_lease()
+                    for note in kept_first:
+                        # Said once per corrected value, not once per capture.
+                        if not self.db.execute("SELECT 1 FROM audit WHERE kind='BAR_VOLUME_REVISION_KEPT_FIRST' AND payload=?", (_dump(note),)).fetchone():
+                            self._audit("BAR_VOLUME_REVISION_KEPT_FIRST", note)
                     # A correction to an earlier observed bar is evidence, not
                     # permission to rewrite a previously published signal.
                     for row in frame.itertuples(index=False):
@@ -419,6 +427,31 @@ class TradingRuntime:
             proposal = self._proposal(proposal_id)
             return self._outcome("CAPTURED", {"snapshot_id": snapshot_id, "bar_end": bar_end,
                 "proposal_id": proposal_id, "proposal_status": proposal["status"], "reason": proposal["reason"]})
+
+    def _keep_first_observed_volume(self, frame):
+        """Where the provider later corrected only the volume of a stored bar, and only slightly, keep the volume first observed.
+
+        The ledger never rewrites a bar a signal was built on. A changed price, or
+        a volume changed by more than the tolerance, is left in the frame as it
+        came, and the capture is then refused as a data revision. A small volume
+        correction used to do the same and stopped every later capture of the day.
+        """
+        stored = {(row["symbol"], row["bar_start"]): json.loads(row["payload"])
+                  for row in self.db.execute("SELECT symbol,bar_start,payload FROM bars WHERE pool_key=?", (self.pool_key,))}
+        kept = []
+        if not stored:
+            return frame, kept
+        frame = frame.copy()
+        for index in frame.index:
+            first = stored.get((frame.at[index, "symbol"], _stamp(frame.at[index, "timestamp"])))
+            if first is None or any(float(frame.at[index, key]) != float(first[key]) for key in ("open", "high", "low", "close")):
+                continue
+            new, old = float(frame.at[index, "volume"]), float(first["volume"])
+            if new != old and old > 0 and abs(new - old) <= old * VOLUME_REVISION_TOLERANCE:
+                frame.at[index, "volume"] = first["volume"]
+                kept.append({"symbol": frame.at[index, "symbol"], "bar_start": _stamp(frame.at[index, "timestamp"]),
+                             "first_observed_volume": first["volume"], "revised_volume": new, "used": "first_observed"})
+        return frame, kept
 
     def _validated_snapshot(self, frame, state, as_of):
         import pandas as pd
@@ -1300,14 +1333,26 @@ class TradingRuntime:
             "scope": "first runnable increment; full M1 and actual broker-paper loop are not yet accepted"}
 
     def watch(self, *, max_cycles=None, sleeper=time.sleep, stop_event=None):
-        self._audit("WATCH_STARTED", {})
+        from . import single
         try:
-            return self._watch_loop(max_cycles=max_cycles, sleeper=sleeper, stop_event=stop_event)
+            # One watch loop per runtime folder. The operating system holds the lock for as long as this process lives,
+            # so a loop that was killed leaves nothing behind that would block the next start.
+            lock = single.hold(self.runtime_dir / "watch.lock")
+        except single.AlreadyRunning:
+            # Refused before anything is written: the loop that runs keeps its heartbeat, and no "stopped" notice goes out.
+            return {"status": "WATCH_ALREADY_RUNNING", "orders_submitted": False,
+                    "reason": "A watch loop is already running for this folder. Use that one, or close its window first."}
+        try:
+            self._audit("WATCH_STARTED", {})
+            try:
+                return self._watch_loop(max_cycles=max_cycles, sleeper=sleeper, stop_event=stop_event)
+            finally:
+                # A loop that has ended must not keep vouching for the close job.
+                self._stop_heartbeat()
+                self._audit("WATCH_STOPPED", {})
+                self._watch_step(self.notify_pending)
         finally:
-            # A loop that has ended must not keep vouching for the close job.
-            self._stop_heartbeat()
-            self._audit("WATCH_STOPPED", {})
-            self._watch_step(self.notify_pending)
+            lock.close()
 
     def notify_pending(self, *, post=None):
         """Send notices for journal events not yet told. Journal reads plus messages to the user's own chat; never an order.
@@ -1361,6 +1406,34 @@ class TradingRuntime:
                 self.db.execute("UPDATE notify_state SET last_audit_id=? WHERE id=1", (cursor,))
         return {"status": "NOTIFY_DONE", "sent": sent}
 
+    def reload_soft_limits(self):
+        """Take up a changed daily loss limit or gap rule from the limits file, without a restart. Nothing else is re-read.
+
+        ``limits_path`` is set by the command line when a limits file was given.
+        These two numbers only say when to stop; the limits that say how much
+        may be bought stay as they were when this process started.
+        """
+        path, policy = getattr(self, "limits_path", None), self.config.policy
+        if path is None or policy is None:
+            return {"status": "NO_LIMITS_FILE"}
+        now, last = _at(self.clock()), getattr(self, "_soft_limits_at", None)
+        if last is not None and 0 <= (now - last).total_seconds() < 30:
+            return {"status": "SOFT_LIMITS_NOT_DUE"}
+        self._soft_limits_at = now
+        from dataclasses import replace
+        from . import limits_file
+        try:
+            fresh = limits_file.load(path)
+        except limits_file.LimitsError as error:
+            return {"status": "LIMITS_FILE_NOT_READ", "code": error.code}      # keep what is in force
+        changes = {name: getattr(fresh, name) for name in limits_file.SOFT if getattr(fresh, name) != getattr(policy, name)}
+        if not changes:
+            return {"status": "SOFT_LIMITS_UNCHANGED"}
+        self.config = replace(self.config, policy=replace(policy, **changes))
+        with self._transaction():
+            self._audit("SOFT_LIMITS_RELOADED", changes)
+        return {"status": "SOFT_LIMITS_RELOADED", **changes}
+
     def _watch_loop(self, *, max_cycles=None, sleeper=time.sleep, stop_event=None):
         if max_cycles is not None and (not isinstance(max_cycles, int) or max_cycles < 1):
             raise RuntimeError("max_cycles must be positive or None.")
@@ -1373,6 +1446,7 @@ class TradingRuntime:
             self.heartbeat()
             self._close_of_day_in_loop()
             self._process_confirmation_requests()
+            self._watch_step(self.reload_soft_limits)
             self._watch_step(self.risk_check)
             self._watch_step(self.notify_pending)
             self._watch_step(self.desk.run)
@@ -1392,12 +1466,13 @@ class TradingRuntime:
                 # A person has 120 seconds to confirm, so in that mode the loop looks for
                 # queued confirmations every few seconds instead of every half minute.
                 # Open tickets (a confirmed limit order, an armed stop) also need a look every few seconds.
-                open_tickets = self.db.execute("SELECT 1 FROM tickets WHERE status IN ('PENDING_SEND','ARMED','TRIGGERED','WAITING_FOR_FILL') LIMIT 1").fetchone()
+                open_tickets = self.db.execute("SELECT 1 FROM tickets WHERE status IN ('PENDING_SEND','ARMED','TRIGGERED','WAITING_FOR_FILL','SCHEDULED') LIMIT 1").fetchone()
                 step = 5 if self.policy()["mode"] == "CONFIRM_BEFORE_SEND" or open_tickets else 30
                 sleeper(min(step, max(.1, (wake-_at(self.clock())).total_seconds())))
                 self.heartbeat()
                 self._close_of_day_in_loop()
                 self._process_confirmation_requests()
+                self._watch_step(self.reload_soft_limits)
                 self._watch_step(self.desk.run)
                 self._watch_step(self._price_alerts_step)
                 if self.paper_adapter is not None and self._working_intents():

@@ -41,22 +41,25 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import re
-from datetime import timedelta
-from decimal import Decimal
+from datetime import time as _clock_time, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 import hashlib
 import json
 from zoneinfo import ZoneInfo
 
-from .orders import OrderError, OrderSpec, parse_price
+from .orders import OrderError, OrderSpec, parse_price, tick_size
 from .signals import DISPATCH_WINDOW_SECONDS
 from .triggers import FIRED, MAX_CLOCK_SKEW_SECONDS, TriggerState, child_order, evaluate
 from .veighna_bridge import BridgeError, _at
 
 
-OPEN_STATES = ("AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED", "WAITING_FOR_FILL")
+OPEN_STATES = ("AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED", "WAITING_FOR_FILL", "SCHEDULED")
 # A buy ticket in one of these states can still be filled, so an exit may wait for it.
-_PARENT_ALIVE = ("AWAITING_CONFIRMATION", "ALERT_ONLY_NOT_ACTIVE", "PENDING_SEND", "SENT")
-_EXTRA_FIELDS = ("target_price", "after_ticket")
+_PARENT_ALIVE = ("AWAITING_CONFIRMATION", "ALERT_ONLY_NOT_ACTIVE", "PENDING_SEND", "SENT", "SCHEDULED")
+_EXTRA_FIELDS = ("target_price", "after_ticket", "not_before", "keep")
+# Said on the ticket itself, as part of the text the person confirms.
+_KEPT = ", stays in force across trading days until it fires or is withdrawn; watched in regular hours only"
+_SEND_TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z")
 # A fired stop keeps trying to send its order for this long, then reports that it failed.
 CHILD_RETRY_SECONDS = 60
 _SPEC_FIELDS = ("symbol", "side", "quantity", "order_type", "max_notional", "limit_price", "stop_price",
@@ -81,7 +84,7 @@ class OrderDesk:
           confirmed_at TEXT,last_good_quote_at TEXT,context TEXT);
         """)
         present = {row["name"] for row in runtime.db.execute("PRAGMA table_info(tickets)")}
-        for name in ("context", "target_price", "after_ticket"):
+        for name in ("context", "target_price", "after_ticket", "not_before", "keep"):
             if name not in present:
                 runtime.db.execute(f"ALTER TABLE tickets ADD COLUMN {name} TEXT")
 
@@ -116,6 +119,13 @@ class OrderDesk:
         if row.get("after_ticket"):
             text += f", starts only after buy ticket {row['after_ticket'][:10]} is filled in full"
             extra["after_ticket"] = row["after_ticket"]
+        if row.get("not_before"):
+            # Part of the fixed text too: the time before which this order is not sent.
+            text += f", sent no earlier than {_at(row['not_before']).astimezone(_NY).strftime('%H:%M')} New York time"
+            extra["not_before"] = row["not_before"]
+        if row.get("keep"):
+            text += _KEPT
+            extra["keep"] = True
         return {"ticket_id": row["id"], "status": row["status"], "reason": row["reason"], "order": text,
                 "routing": spec.routing(), "created_at": row["created_at"], "child_order": row["child_id"], **extra}
 
@@ -147,6 +157,23 @@ class OrderDesk:
             entry = Decimal(buy.limit_price)
             if (stop is not None and stop >= entry) or (target is not None and Decimal(target) <= entry):
                 raise OrderError("EXIT_PRICES_ON_WRONG_SIDE_OF_ENTRY")
+
+    def _send_time(self, spec, value, after):
+        """A time of today, New York, before which a limit ticket is not sent: "HH:MM" to a UTC stamp. Raises OrderError."""
+        if value is None:
+            return None
+        if spec.is_trigger or spec.order_type != "LIMIT" or after is not None:
+            raise OrderError("SEND_TIME_ONLY_FOR_LIMIT_ORDERS")
+        if not isinstance(value, str) or not _SEND_TIME.fullmatch(value):
+            raise OrderError("INVALID_SEND_TIME")
+        local = _at(self.rt.clock()).astimezone(_NY)
+        moment = local.replace(hour=int(value[:2]), minute=int(value[3:]), second=0, microsecond=0)
+        # Whether today is a trading day, and a short one, is checked when the order is sent, like for every order.
+        if not _clock_time(9, 30) <= moment.time() < _clock_time(16, 0):
+            raise OrderError("SEND_TIME_OUTSIDE_REGULAR_HOURS")
+        if moment <= local:
+            raise OrderError("SEND_TIME_IS_PAST")
+        return self._stamp(moment)
 
     def submit(self, fields):
         """Record a ticket. Nothing is sent and nothing is armed until it is confirmed."""
@@ -183,6 +210,14 @@ class OrderDesk:
                     raise OrderError("SYMBOL_IS_MANAGED_BY_THE_STRATEGY")
                 policy.check_order(spec, working_buy_orders=self._working_buys())
             self._exit_extras(spec, target, after)
+            send_at = self._send_time(spec, everything.get("not_before"), after)
+            keep = everything.get("keep")
+            if keep is not None:
+                # Only a stop that guards shares may outlive its day: a buy, or an exit still waiting for its buy, never does.
+                if keep is not True:
+                    raise OrderError("INVALID_KEEP")
+                if spec.instrument_type != "EQUITY" or spec.side != "SELL" or not spec.is_trigger or after is not None:
+                    raise OrderError("KEEP_ONLY_FOR_A_SELL_STOP")
         except OrderError as error:
             return {"status": "REJECTED", "reason": error.code}
         except TypeError:
@@ -190,16 +225,99 @@ class OrderDesk:
         mode = self.rt.policy()["mode"]
         status = "ALERT_ONLY_NOT_ACTIVE" if mode == "ALERT_ONLY" else "AWAITING_CONFIRMATION"
         with self.rt._transaction():
-            self.rt.db.execute("INSERT INTO tickets(id,created_at,updated_at,spec,status,reason,target_price,after_ticket) "
-                               "VALUES(?,?,?,?,?,?,?,?)",
+            self.rt.db.execute("INSERT INTO tickets(id,created_at,updated_at,spec,status,reason,target_price,after_ticket,not_before,keep) "
+                               "VALUES(?,?,?,?,?,?,?,?,?,?)",
                                (spec.client_id, created, created, json.dumps(asdict(spec), sort_keys=True), status,
                                 "recorded; confirm it to make it active" if status == "AWAITING_CONFIRMATION"
-                                else "alert-only mode: recorded, never sent or armed", target, after))
+                                else "alert-only mode: recorded, never sent or armed", target, after, send_at, "1" if keep else None))
             self.rt._audit("TICKET_RECORDED", {"ticket_id": spec.client_id, "spec_id": spec.spec_id(), "status": status})
         result = self._public(self._row(spec.client_id))
         if mode == "AUTO_EXECUTE":
             return self.confirm(spec.client_id)
         return result
+
+    def protect(self, symbol, *, stop_price=None, max_loss=None, last_price=None, today_only=False):
+        """Record one sell stop for the shares of ``symbol`` this system holds and no stop ticket of today covers.
+
+        The level is given in one of two ways: ``stop_price``, the price per
+        share, or ``max_loss``, the most these shares may lose in USD counted
+        from their average cost; the stop price is then worked out and rounded
+        up to a price that can be quoted, so the loss at the stop is never more
+        than was asked. Either way the result is an ordinary stop ticket: it
+        waits for confirmation, and a fired stop sends a protected limit that
+        can fill worse than the stop or not at all.
+
+        Unless ``today_only`` is true the stop is kept: once confirmed it stays
+        in force across trading days until it fires or is withdrawn (user
+        decision 2026-11-30). It is watched in regular hours only, so a price
+        that opens under it fires at the open, at whatever the market then is.
+
+        ``last_price``, when the caller has one, refuses a stop at or above it:
+        such a stop would fire at once and sell the shares.
+        """
+        refused = lambda reason: {"status": "REJECTED", "reason": reason}
+        if (stop_price is None) == (max_loss is None):
+            return refused("GIVE_A_STOP_PRICE_OR_A_LARGEST_LOSS")
+        if not isinstance(symbol, str):
+            return refused("INVALID_SYMBOL")
+        if type(today_only) is not bool:
+            return refused("INVALID_KEEP")
+        now = _at(self.rt.clock())
+        if today_only and now.astimezone(_NY).time() >= _clock_time(16, 0):
+            # A day ticket lasts for the New York date it was recorded on: one recorded after the close is never watched.
+            return refused("TODAYS_SESSION_IS_OVER")
+        symbol = symbol.strip().upper()
+        held = next((item for item in self.rt.position_book()["positions"] if item["symbol"] == symbol and item["instrument"] == "EQUITY"), None)
+        if held is None:
+            return refused("NOTHING_HELD_OF_THIS_SYMBOL")
+        covered = 0
+        for row in self.rt.db.execute("SELECT * FROM tickets WHERE status IN ('ARMED','AWAITING_CONFIRMATION','WAITING_FOR_FILL')").fetchall():
+            spec = self._spec(dict(row))
+            if spec.side == "SELL" and spec.is_trigger and spec.symbol == symbol and not self._invalid(dict(row), now):
+                covered += spec.quantity
+        quantity = held["quantity"] - covered
+        if quantity <= 0:
+            return refused("EVERY_SHARE_ALREADY_HAS_A_STOP_TICKET")
+        average = Decimal(held["average_cost"])
+        try:
+            if max_loss is not None:
+                if not isinstance(max_loss, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,2})?", max_loss) or Decimal(max_loss) <= 0:
+                    return refused("INVALID_LARGEST_LOSS")
+                raw = average - Decimal(max_loss) / quantity
+                if raw <= 0:
+                    return refused("LARGEST_LOSS_EXCEEDS_THE_COST")
+                level = raw.quantize(tick_size(raw), rounding=ROUND_CEILING)
+            else:
+                if not isinstance(stop_price, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,4})?", stop_price) or Decimal(stop_price) <= 0:
+                    return refused("INVALID_STOP_PRICE")
+                level = Decimal(stop_price)
+            if last_price is not None and level >= Decimal(str(last_price)):
+                return refused("STOP_NOT_UNDER_THE_LAST_PRICE")
+        except (InvalidOperation, OrderError):
+            return refused("INVALID_STOP_PRICE")
+        cap = (max(average, level) * quantity).quantize(Decimal(1), rounding=ROUND_CEILING)
+        ticket = self.submit({"symbol": symbol, "side": "SELL", "quantity": quantity, "order_type": "STOP", "stop_price": format(level, "f"),
+                              "max_notional": format(cap, "f"), **({} if today_only else {"keep": True})})
+        if ticket.get("status") == "REJECTED":
+            return ticket
+        return {**ticket, "protects": {"basis": "LARGEST_LOSS" if max_loss is not None else "STOP_PRICE", "shares": quantity, "kept": not today_only,
+                                       "shares_held": held["quantity"], "average_cost": held["average_cost"], "stop_price": format(level, "f"),
+                                       "loss_at_stop_usd": format(((average - level) * quantity).quantize(Decimal("0.01")), "f")}}
+
+    def drop_unconfirmed_stop(self, ticket_id):
+        """Withdraw a sell stop that was recorded and never confirmed, so that another can take its place. True if it was.
+
+        Nothing else is touched: a ticket that is confirmed, armed or waiting,
+        or that is not a sell stop, stays exactly as it is.
+        """
+        try:
+            row = self._row(ticket_id)
+            spec = self._spec(row)
+        except (BridgeError, OrderError, TypeError, ValueError):
+            return False
+        if row["status"] != "AWAITING_CONFIRMATION" or spec.side != "SELL" or not spec.is_trigger:
+            return False
+        return self.cancel(ticket_id).get("status") == "CANCELLED"
 
     def submit_with_exit(self, fields, *, stop_price, target_price=None):
         """Record a buy limit ticket and, waiting for it, one sell ticket with a stop and an optional target.
@@ -258,6 +376,9 @@ class OrderDesk:
             elif spec.is_trigger:
                 state = json.dumps(asdict(TriggerState()), default=str)
                 self._set(ticket_id, "ARMED", _WATCHING, trigger_state=state, confirmed_at=self._stamp(now), context=self._context())
+            elif row.get("not_before") and _at(row["not_before"]) > now:
+                self._set(ticket_id, "SCHEDULED", "confirmed; the watch loop sends it at its time, with every usual check then",
+                          confirmed_at=self._stamp(now), context=self._context())
             else:
                 self._set(ticket_id, "PENDING_SEND", "confirmed; the watch loop sends it", confirmed_at=self._stamp(now),
                           context=self._context())
@@ -265,6 +386,7 @@ class OrderDesk:
         if not self.rt._watch_alive():
             # Confirming only writes the journal. Without a running watch loop nothing sends or watches.
             result["warning"] = ("NO WATCH LOOP IS RUNNING: this stop is NOT protecting until `watch` runs" if spec.is_trigger
+                                 else "NO WATCH LOOP IS RUNNING: this order is sent only if `watch` runs at its time" if result["status"] == "SCHEDULED"
                                  else "NO WATCH LOOP IS RUNNING: this order is not sent unless `watch` starts within 120 seconds")
         return result
 
@@ -277,9 +399,11 @@ class OrderDesk:
         """(status, reason) if this ticket may no longer act, else None. Does not depend on the close job having run."""
         protective = row["status"] in ("ARMED", "TRIGGERED")
         tail = ": this stop is NOT protecting" if protective else ""
-        if _at(row["created_at"]).astimezone(_NY).date() != now.astimezone(_NY).date():
+        # A stop the person asked to keep stays once it is watching. Until then it is a ticket of its day like any other.
+        kept = bool(row.get("keep")) and row["status"] in ("ARMED", "TRIGGERED")
+        if not kept and _at(row["created_at"]).astimezone(_NY).date() != now.astimezone(_NY).date():
             return "EXPIRED", "day order: its trading day is over" + tail
-        if row["status"] in ("PENDING_SEND", "ARMED", "TRIGGERED", "WAITING_FOR_FILL"):
+        if row["status"] in ("PENDING_SEND", "ARMED", "TRIGGERED", "WAITING_FOR_FILL", "SCHEDULED"):
             if self.rt.policy()["mode"] == "ALERT_ONLY" or row.get("context") != self._context():
                 return "SUPERSEDED", "the mode, environment or account changed after confirmation: not active" + tail
         return None
@@ -315,17 +439,27 @@ class OrderDesk:
             changed = self.rt.db.execute("UPDATE tickets SET status='CANCELLED',reason=?,updated_at=? WHERE id=? AND status=?",
                                          ("withdrawn by the user before anything was sent", self._stamp(), ticket_id, row["status"])).rowcount
             if changed:
-                self.rt._audit("TICKET_STATUS", {"ticket_id": ticket_id, "status": "CANCELLED"})
+                note = {"ticket_id": ticket_id, "status": "CANCELLED", "was": row["status"]}
+                spec = self._spec(row)
+                if row["status"] in ("ARMED", "WAITING_FOR_FILL") and spec.side == "SELL":
+                    # A stop that was watching, or was about to: its shares have no stop from here on. The phone is told.
+                    note["stop_withdrawn"] = {"symbol": spec.symbol, "quantity": spec.quantity, "was_watching": row["status"] == "ARMED"}
+                self.rt._audit("TICKET_STATUS", note)
         row = self._row(ticket_id)
         if not changed or row["status"] != "CANCELLED":
             return {**self._public(row), "cancellation": "REJECTED: the ticket changed meanwhile; look at its status"}
         return self._public(row)
 
+    def guards_shares(self, ticket_id):
+        """Whether this ticket is a sell stop that watches shares now or starts to when its buy fills."""
+        row = self._row(ticket_id)
+        return row["status"] in ("ARMED", "WAITING_FOR_FILL") and self._spec(row).side == "SELL"
+
     def list(self, *, limit=20):
         rows = self.rt.db.execute("SELECT * FROM tickets ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         alive = self.rt._watch_alive()
         return [{**self._public(dict(row)), **({"warning": "NO WATCH LOOP IS RUNNING: this ticket is not being watched or sent"}
-                                               if not alive and row["status"] in ("PENDING_SEND", "ARMED", "TRIGGERED", "WAITING_FOR_FILL") else {})}
+                                               if not alive and row["status"] in ("PENDING_SEND", "ARMED", "TRIGGERED", "WAITING_FOR_FILL", "SCHEDULED") else {})}
                 for row in rows]
 
     def _working_buys(self):
@@ -333,19 +467,28 @@ class OrderDesk:
         # Stock orders only: option orders have limits of their own, in contracts and premium.
         count = sum(1 for intent in self.rt._working_intents()
                     if (payload := json.loads(intent["payload"])).get("side") == "BUY" and payload.get("instrument") != "OPTION")
-        for row in self.rt.db.execute("SELECT spec FROM tickets WHERE status IN ('PENDING_SEND','ARMED')"):
+        for row in self.rt.db.execute("SELECT spec FROM tickets WHERE status IN ('PENDING_SEND','ARMED','SCHEDULED')"):
             spec = json.loads(row["spec"])
             count += spec["side"] == "BUY" and spec.get("instrument_type", "EQUITY") != "OPTION"
         return count
 
     def expire_day(self):
         """End of the trading day: every ticket that is still open stops being valid."""
-        rows = self.rt.db.execute("SELECT id FROM tickets WHERE status IN ('AWAITING_CONFIRMATION','PENDING_SEND','ARMED','WAITING_FOR_FILL')").fetchall()
+        rows = self.rt.db.execute("SELECT id FROM tickets WHERE status IN ('AWAITING_CONFIRMATION','PENDING_SEND','ARMED','WAITING_FOR_FILL','SCHEDULED') "
+                                  "AND NOT (keep IS NOT NULL AND status='ARMED')").fetchall()       # a kept stop that is watching goes on tomorrow
         with self.rt._transaction():
             for row in rows:
                 if self._row(row["id"])["status"] in OPEN_STATES:
                     self._set(row["id"], "EXPIRED", "day order: not active after the close")
         return len(rows)
+
+    def _held(self, symbol):
+        """Shares of ``symbol`` in this system's own book, or None when the book cannot be read."""
+        try:
+            return next((item["quantity"] for item in self.rt.position_book()["positions"]
+                         if item["symbol"] == symbol and item["instrument"] == "EQUITY"), 0)
+        except Exception:
+            return None
 
     # ---- broker actions: only from the watch loop ---------------------------------------------------
 
@@ -360,6 +503,8 @@ class OrderDesk:
         self._last_run_at = now
         sent = fired = 0
         self._guard(None, self._sweep, now)
+        for row in self.rt.db.execute("SELECT * FROM tickets WHERE status='SCHEDULED' ORDER BY created_at").fetchall():
+            self._guard(row["id"], self._release, dict(row))
         for row in self.rt.db.execute("SELECT * FROM tickets WHERE status='PENDING_SEND' ORDER BY created_at").fetchall():
             sent += self._guard(row["id"], self._send_pending, dict(row)) or 0
         for row in self.rt.db.execute("SELECT * FROM tickets WHERE status='WAITING_FOR_FILL' ORDER BY created_at").fetchall():
@@ -385,15 +530,41 @@ class OrderDesk:
     def _sweep(self, now):
         """End tickets from an earlier day or another mode/account; refresh tickets whose own order was unknown."""
         for row in self.rt.db.execute("SELECT * FROM tickets WHERE status IN ('AWAITING_CONFIRMATION','ALERT_ONLY_NOT_ACTIVE',"
-                                      "'PENDING_SEND','ARMED','TRIGGERED','WAITING_FOR_FILL')").fetchall():
+                                      "'PENDING_SEND','ARMED','TRIGGERED','WAITING_FOR_FILL','SCHEDULED')").fetchall():
             invalid = self._invalid(dict(row), now)
             if invalid:
                 with self.rt._transaction():
                     self._set(row["id"], *invalid)
                     if row["status"] in ("ARMED", "TRIGGERED"):
                         self.rt._audit("TRIGGER_UNPROTECTED", {"ticket_id": row["id"], "action": invalid[0]})
+        # A kept stop outlives the day, so it can outlive its shares. One that guards more than is held would fire for nothing.
+        for row in self.rt.db.execute("SELECT * FROM tickets WHERE status='ARMED' AND keep IS NOT NULL").fetchall():
+            spec = self._spec(dict(row))
+            held = self._held(spec.symbol)
+            if held is not None and held < spec.quantity:
+                with self.rt._transaction():
+                    self._set(row["id"], "EXPIRED", f"the system now holds {held} of the {spec.quantity} shares this stop was for: not active"
+                              + (": the shares still held are NOT protected; record a stop for them" if held else ""))
+                    if held:
+                        self.rt._audit("TRIGGER_UNPROTECTED", {"ticket_id": row["id"], "action": "SHARES_CHANGED"})
         for row in self.rt.db.execute("SELECT * FROM tickets WHERE status='SUBMISSION_UNKNOWN'").fetchall():
             self._mirror(dict(row), row["child_id"] or row["id"], row["child_id"] is not None)
+
+    def _release(self, row):
+        """A ticket that waits for its time: hand it to the sender once the time has come, or say that the time was missed."""
+        now, due = _at(self.rt.clock()), _at(row["not_before"])
+        if now < due:
+            return 0
+        with self.rt._transaction():
+            if self._row(row["id"])["status"] != "SCHEDULED":
+                return 0
+            if (now - due).total_seconds() >= DISPATCH_WINDOW_SECONDS:
+                # Nothing was watching at its time. Sending it late would not be what was confirmed.
+                self._set(row["id"], "NOT_SENT", "its send time passed while no watch loop was running; record a new one")
+            else:
+                # The usual time limit for sending starts now, not when it was confirmed.
+                self._set(row["id"], "PENDING_SEND", "its time has come; the watch loop sends it", confirmed_at=self._stamp(now))
+        return 0
 
     def _send_pending(self, row):
         if self._mirror(row, row["id"], False):
@@ -467,6 +638,9 @@ class OrderDesk:
         decision = evaluate(spec, state, quote_price=price, quote_at=quote_at, now=now, session_active=session_active)
         if decision.action in ("HOLD_STALE", "HOLD_FUTURE"):
             last = _at(row["last_good_quote_at"] or row["confirmed_at"])
+            if market.get("session_open") is not None:
+                # A stop kept from an earlier day last saw a quote yesterday: the minute is counted from this session's open.
+                last = max(last, _at(market["session_open"]))
             if (now - last).total_seconds() >= UNPROTECTED_AFTER_SECONDS and "no usable quote" not in row["reason"]:
                 with self.rt._transaction():
                     self._set(row["id"], "ARMED", "ARMED but no usable quote for over a minute: this stop is NOT protecting right now")
@@ -500,11 +674,26 @@ class OrderDesk:
         # FIRE or FIRE_CHILD_REJECTED: the fired state is durable before anything is sent, so it can never fire twice.
         if not hit_target:
             child, reason, fired_level = decision.child, decision.warning, Decimal(decision.state.stop)
+        reference = fired_level
+        policy = self.rt.config.policy
+        gap = getattr(policy, "stop_gap_percent", None)
+        if child is not None and not hit_target and spec.side == "SELL" and gap is not None and policy.stop_protection_bps:
+            # The usual limit sits a little under the stop. A price that is already under that limit would never fill it.
+            usual = fired_level * (1 - Decimal(policy.stop_protection_bps) / Decimal(10000))
+            if price < usual:
+                if price >= fired_level * (1 - Decimal(gap) / Decimal(100)):
+                    reference = price                      # within what the owner allowed: priced from the price seen now
+                else:
+                    child, reason = None, (f"GAP_BEYOND_LIMIT: the price {format(price, 'f')} is more than {gap}% under the stop "
+                                           f"{format(fired_level, 'f')}, so nothing was sold")
         if child is not None:
             try:
-                child = self.rt.config.policy.stop_child_order(child, fired_level)
+                child = policy.stop_child_order(child, reference)
             except OrderError as error:
                 child, reason = None, error.code
+        if reference != fired_level:
+            # The retry builds the same order again, so what it was priced from is kept with the fired state.
+            new_state = json.dumps({**json.loads(new_state), "child_reference": format(reference, "f")})
         with self.rt._transaction():
             self._set(row["id"], "TRIGGERED" if child is not None else "TRIGGERED_NOTHING_SENT",
                       ("reached the target" if hit_target else "fired at the trigger level") + (f"; warning {reason}" if reason else "")
@@ -529,7 +718,7 @@ class OrderDesk:
             return 0
         try:
             state = TriggerState(status=FIRED, reference=saved["reference"], stop=saved["stop"])
-            child = self.rt.config.policy.stop_child_order(child_order(self._spec(row), state), Decimal(saved["stop"]))
+            child = self.rt.config.policy.stop_child_order(child_order(self._spec(row), state), Decimal(saved.get("child_reference") or saved["stop"]))
         except (OrderError, AttributeError):
             with self.rt._transaction():
                 self._set(row["id"], "TRIGGERED_NOTHING_SENT", "the stop fired but no order could be built for it: the position is NOT protected")
@@ -614,9 +803,17 @@ class OrderDesk:
                             return stop("NOT_SENT", "the sell exceeds the shares this system itself bought", final=True)
                     funds = reconciliation.get("funds", [])
                     limit = Decimal(spec.limit_price)
-                    if spec.side == "BUY" and (len(funds) != 1 or funds[0].get("us_cash") in (None, "")
-                                               or limit * spec.quantity > Decimal(str(funds[0]["us_cash"]))):
-                        return stop("NOT_SENT", "not enough USD cash; buying power is not used")
+                    if spec.side == "BUY":
+                        # Cash, unless the user's margin switch is on: then the buying power the broker states.
+                        on_margin = getattr(adapter, "use_buying_power", False) is True
+                        budget_of = getattr(adapter, "buy_budget", None)
+                        if budget_of is not None:
+                            budget = budget_of(funds)
+                        else:
+                            budget = (Decimal(str(funds[0]["us_cash"])) if len(funds) == 1 and funds[0].get("us_cash") not in (None, "") else None)
+                        if budget is None or limit * spec.quantity > budget:
+                            return stop("NOT_SENT", "more than the buying power the broker states for this account" if on_margin
+                                        else "not enough USD cash; buying power is not used")
                 except OrderError as error:
                     return stop("NOT_SENT", error.code, final=True)
                 economics = {"symbol": spec.symbol, "side": spec.side, "quantity": spec.quantity, "price": spec.limit_price,

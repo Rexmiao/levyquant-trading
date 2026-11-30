@@ -1,7 +1,7 @@
 """The user's limits file: read it, and change the numbers a person changes, without editing JSON by hand.
 
-The file is the one given with ``--policy``. Only five numbers can be changed
-here; everything else in the file is kept as it is. A change is checked with
+The file is the one given with ``--policy``. Only five numbers and the margin
+switch can be changed here; everything else in the file is kept as it is. A change is checked with
 the same rules the program applies when it loads the file, and written only if
 the whole file is still valid, so a refused change leaves the file untouched.
 
@@ -18,7 +18,13 @@ from pathlib import Path
 from .orders import OrderError
 from .policy import StrategyPolicy
 
-EDITABLE = ("max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss")
+EDITABLE = ("max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss", "use_margin",
+            "stop_gap_percent")
+# What the owner may change from the phone and what a running watch loop takes up without a restart: two numbers that
+# only say when to stop, never how much may be bought.
+SOFT = ("max_daily_loss", "stop_gap_percent")
+_FLAGS = ("use_margin",)
+_ON, _OFF = ("on", "true", "yes", "1"), ("off", "false", "no", "0", "")
 _WHOLE = ("max_quantity_per_order", "max_working_orders", "order_quantity")
 MAX_BYTES = 64 * 1024
 RESTART_NOTE = "Saved to the limits file. A watch loop that is already running keeps its old limits until you restart it."
@@ -66,8 +72,15 @@ def change(path, updates):
     current = _raw(path)
     load(path)                                     # a file that is already invalid is repaired by hand, not patched blind
     for name, value in updates.items():
-        if name == "max_daily_loss" and value in (None, ""):
-            current.pop(name, None)                # no daily loss stop
+        if name in SOFT and value in (None, ""):
+            current.pop(name, None)                # no daily loss stop, or the gap rule off
+        elif name in _FLAGS:
+            if type(value) is not bool:
+                raise LimitsError("LIMIT_MUST_BE_ON_OR_OFF")
+            if value:
+                current[name] = True
+            else:
+                current.pop(name, None)            # off is the absence of the switch
         elif name in _WHOLE:
             if type(value) is not int:
                 raise LimitsError("LIMIT_MUST_BE_A_WHOLE_NUMBER")
@@ -98,6 +111,10 @@ def parse_assignments(items):
             if not value.isdigit():
                 raise LimitsError("LIMIT_MUST_BE_A_WHOLE_NUMBER")
             updates[name] = int(value)
+        elif name in _FLAGS:
+            if value.strip().lower() not in _ON + _OFF:
+                raise LimitsError("LIMIT_MUST_BE_ON_OR_OFF")
+            updates[name] = value.strip().lower() in _ON
         else:
             updates[name] = value
     return updates

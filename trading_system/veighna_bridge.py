@@ -517,6 +517,8 @@ class FutuPaperAdapter:
         self.max_order_notional = _decimal(max_order_notional, "max_order_notional", minimum=Decimal("1"))
         self.max_quote_age_seconds = _integer(max_quote_age_seconds, "max_quote_age_seconds")
         self._funds, self._positions = [], []
+        # Off unless the user's limits switch it on: a stock buy is then checked against the broker's stated buying power.
+        self.use_buying_power = False
         self.security_firm = None
         if context is None:
             return
@@ -566,6 +568,24 @@ class FutuPaperAdapter:
             raise BridgeError(f"Paper {operation} failed; no retry or fallback was attempted.")
         table = response[1]
         return table.to_dict("records") if hasattr(table, "to_dict") else list(table)
+
+    def buy_budget(self, funds=None):
+        """The USD a stock buy is checked against, or None when it is not known.
+
+        Cash, as ever. With the user's margin switch on, the long buying power
+        the broker itself states for this account; a missing figure is never
+        replaced by cash or by anything else.
+        """
+        rows = self._funds if funds is None else funds
+        if len(rows) != 1:
+            return None
+        value = rows[0].get("buying_power" if self.use_buying_power is True else "us_cash")
+        if value in (None, "N/A", ""):
+            return None
+        try:
+            return _decimal(value, "USD budget")
+        except BridgeError:
+            return None
 
     def reconcile(self):
         self._ready()
@@ -660,10 +680,13 @@ class FutuPaperAdapter:
             if any(order["status"] not in _TERMINAL for order in self.orders.values()):
                 raise BridgeError("Reconcile/finish the existing paper order before another submission.")
             if side == "BUY":
-                if len(self._funds) != 1 or self._funds[0].get("us_cash") in (None, "N/A", ""):
-                    raise BridgeError("USD cash is unavailable; do not substitute buying power or withdrawal cash.")
-                if quantity*price > _decimal(self._funds[0]["us_cash"], "USD cash"):
-                    raise BridgeError("Paper purchase exceeds queried USD cash.")
+                budget = self.buy_budget()
+                if budget is None:
+                    raise BridgeError("The broker's buying power is unavailable; nothing is assumed in its place." if self.use_buying_power is True
+                                      else "USD cash is unavailable; do not substitute buying power or withdrawal cash.")
+                if quantity*price > budget:
+                    raise BridgeError("Paper purchase exceeds the buying power the broker states." if self.use_buying_power is True
+                                      else "Paper purchase exceeds queried USD cash.")
             else:
                 position = [row for row in self._positions if row.get("code") == f"US.{symbol}"]
                 if len(position) != 1 or position[0].get("can_sell_qty") in (None, "N/A", ""):

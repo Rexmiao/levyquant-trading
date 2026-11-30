@@ -4,7 +4,7 @@
 
 **[Try the order desk demo in your browser](https://trading.levyquant.ai/)**: the system's own order checks and stop logic, with synthetic prices and no broker.
 
-**[Quick start](docs/QUICKSTART.md)**: everyday use on one page, with two files to double-click.
+**[Quick start](docs/QUICKSTART.md)**: everyday use on one page, with one file to double-click.
 
 A local trading back end for US stocks that runs on your own computer and connects to a moomoo **paper** (simulated) account. It captures 5-minute bars, produces signals, applies risk limits, sends orders, and reconciles every order against the broker.
 
@@ -31,6 +31,7 @@ Not affiliated with or endorsed by moomoo, Futu or the VeighNa project; those na
 - The paper account natively supports limit and market orders only. Stops and trailing stops are **synthetic**: this program watches quotes and sends a limit order when the trigger fires. They do not rest at the broker, so they protect nothing while the program or its quotes are not running. The program says so on the ticket when that happens.
 - It is not fast. Signals come from completed 5-minute bars, stops are checked about every 5 seconds, and placing one order takes a few seconds. It suits minute-level and slower strategies.
 - One order of the system can be working at a time for now.
+- A limit ticket can carry a time of today (New York, inside regular hours) before which it is not sent: you confirm it now, it waits, and the watch loop sends it at that time with every usual check. If no watch loop runs at that time it is not sent late.
 - A sell stop can carry a target price as well, and can wait for a buy ticket to be filled: one ticket watching two levels, one sell only, whichever level is reached first. When a buy and its exit are recorded together, the exit is confirmed first: the buy is refused until its exit is confirmed or withdrawn, so a buy is never filled while its exit is still waiting for a yes. Once either level is reached the ticket has done its one sell and watches nothing more; if that sell is not filled, the shares have no stop. Like every stop here it is watched by this program, not held at the broker, and it ends with the trading day.
 - Not available yet: market-order tickets, extended-hours tickets, bracket and OCO orders held at the broker, flattening positions before the close, options, short selling.
 - One strategy is included: a 5-minute intraday momentum rule.
@@ -165,6 +166,12 @@ While `ext-snapshot --every` is running it also listens to your bot between two 
 | `prices` or `价格` | your price alerts |
 | `stops` or `止损` | shares this system holds that no stop of today is watching |
 | `overnight` or `夜盘` | the latest prices of the overnight session (20:00 to 04:00 New York) |
+| `review` or `复盘` | what the ledger recorded today and what needs a look |
+| `loss limit 15000` or `亏损上限 15000` | change the daily loss limit (`off` / `关` for none); takes effect after the button under the answer or its four digits |
+| `gap 5` or `跳空 5` | after a gap, a fired sell stop still sells down to 5% under the stop, priced from the price then seen; further down nothing is sold and the phone rings (`off` / `关` for none) |
+| `stop MU 673` or `止损 MU 673` | record a sell stop at that price for the MU shares the system holds; the answer gives a four-digit code |
+| `stop MU loss 10000` or `止损 MU 亏 10000` | the same, with the stop price worked out so that those shares lose at most that many USD from their cost |
+| the button under that answer, or the four digits alone (`4821`; `confirm stop 4821` works too) | the confirmation: only now does the stop start watching. It then stays in force across trading days until it fires or you withdraw it at the computer; it is watched in regular hours only |
 | `price NVDA above 200` or `价格 NVDA 高于 200` | ring when that stock is at or beyond that price (by day: watched while the watch loop runs; in the overnight session: watched by the collector with moomoo overnight prices) |
 | `confirm` or `确认` | only after `phone-confirm on` at the computer: what waits for your yes, each with a one-time code; `confirm 4821` says yes to that one |
 | `help` or `帮助` | this list |
@@ -207,6 +214,8 @@ There are no default limits for tickets. Put your own numbers in a JSON file out
 ```
 
 You do not have to edit the file by hand afterwards: `limits` shows it, `limits --set max_quantity_per_order=2 max_daily_loss=75` changes it (checked first; a refused change leaves the file as it was), and the panel has the same under "Change the limits". A watch loop that is already running keeps its old limits until you restart it.
+
+Margin is off. Buys are checked against cash (`max(0, balance - hold)`), never against buying power. `limits --set use_margin=on` (or the switch on the panel) changes that for stock buys from a ticket: they are then checked against the long buying power the broker states for the paper account, a figure that is missing is never replaced by cash, and every other limit still applies. A loss can then be larger than your cash. Options and the strategy's own orders use cash either way. `use_margin=off` switches it off again.
 
 `order_quantity` is how many shares the strategy trades each time. `flatten_before_close` must be `false` for now. Without a limits file the program trades one share with a 1000 USD limit and takes no tickets.
 
@@ -302,7 +311,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1496 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1566 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

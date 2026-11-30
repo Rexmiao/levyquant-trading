@@ -166,7 +166,12 @@ def test_the_reader_takes_the_overnight_fields_and_refuses_a_token_that_can_trad
     seen = overnight.read(exe, ["NVDA", "SPY", "NVDA", "bad symbol"], runner=runner, clock=lambda: NIGHT)
     assert seen == {"NVDA": {"price": "152.09", "volume": 114171, "change_percent": 1.063}}       # no price: left out; AMD was not asked for
     assert calls == [("auth", "status"), ("quote", "US.NVDA", "US.SPY")]
-    trading = lambda argv, timeout: (0, json.dumps({**STATUS, "permissions": {"quote": True, "trade": True}}).encode())
+    # The same read gives the last regular-session price with the provider's time; a row without a usable time has none.
+    rows[1].update(last_price=730.5, data_time=1785528000000)
+    last = overnight.last_prices(exe, ["NVDA", "SPY", "AMD"], runner=runner, clock=lambda: NIGHT)
+    assert last["SPY"] == {"price": "730.5", "at": datetime(2026, 7, 31, 20, 0, tzinfo=timezone.utc)} and last["NVDA"] == {"price": "150.49", "at": None}
+    assert "AMD" not in last and overnight.last_prices(exe, [], runner=runner, clock=lambda: NIGHT) == {}
+    trading =lambda argv, timeout: (0, json.dumps({**STATUS, "permissions": {"quote": True, "trade": True}}).encode())
     with pytest.raises(overnight.OvernightError) as refused:
         overnight.read(exe, ["NVDA"], runner=trading, clock=lambda: NIGHT)
     assert refused.value.code == "NOT_CONFIGURED"
@@ -207,6 +212,56 @@ def test_the_ledger_side_marks_the_alert_reached_and_the_watch_loop_has_nothing_
     assert "夜盘" in phone_view.text(None, "overnight", open_runtime=opener) and "由采集窗口盯着" in phone_view.text(None, "prices", open_runtime=opener)
     answer = telegram_commands.handle(tmp_path, "夜盘", now=NIGHT, view=lambda kind: kind)
     assert answer == "overnight" and "夜盘 / overnight" in telegram_commands.GUIDE
+
+
+def test_a_price_under_the_last_stop_rings_once_that_night_and_sells_nothing(tmp_path):
+    feed, phone = Feed(MU=("680", 100)), Phone()
+    level = {"symbol": "MU", "price": "673.14", "quantity": 900}
+    step = lambda minutes: overnight.round_once(tmp_path, now=NIGHT + timedelta(minutes=minutes), symbols=lambda: ["MU"], reader=feed, send=phone,
+                                                closed_period=before_open, stop_levels=lambda: [level, {"symbol": "AMD", "price": "oops", "quantity": 1}])
+    assert step(0)["under_last_stop"] == []
+    feed.rows["MU"] = ("675", 200)
+    assert step(5)["under_last_stop"] == [] and phone.sent == []                    # confirmed, but above the stop
+    feed.rows["MU"] = ("672.9", 200)
+    assert step(10)["under_last_stop"] == [] and phone.sent == []                   # under it, but the volume did not move: not confirmed
+    feed.rows["MU"] = ("672.9", 300)
+    phone.fail = True
+    with pytest.raises(RuntimeError):
+        step(15)                                                                     # telling failed: nothing is remembered
+    phone.fail = False
+    feed.rows["MU"] = ("672.5", 400)
+    assert step(20)["under_last_stop"] == ["MU"]
+    text, urgent = phone.sent[0]
+    assert urgent is True and "MU 夜盘价 672.5" in text and "止损价 673.14" in text and "900 股" in text and "不会卖出" in text and "只是提醒" in text
+    feed.rows["MU"] = ("670", 500)
+    assert step(25)["under_last_stop"] == [] and len(phone.sent) == 1               # once a night
+    assert overnight.round_once(tmp_path, now=NIGHT + timedelta(minutes=30), symbols=lambda: ["MU"], reader=feed, send=phone,
+                                closed_period=before_open)["under_last_stop"] == []  # without the levels nothing is compared
+
+
+def test_only_a_confirmed_stop_that_ended_with_the_day_for_shares_still_held_gives_a_level(tmp_path):
+    limits = StrategyPolicy(strategy_id="rth_momentum6", max_quantity_per_order=5, max_notional_per_order="2000", max_working_orders=2,
+                            flatten_before_close=False)
+    config = RuntimeConfig(runtime_dir=tmp_path / "runtime", symbols=("NVDA",), automation_mode="CONFIRM_BEFORE_SEND",
+                           execution_environment="BROKER_PAPER", policy=limits)
+    opener = lambda: TradingRuntime(ui.panel_config(config), market_state=HELPERS["market_state"], next_capture_at=lambda now: now)
+    assert phone_view.overnight_stop_levels(tmp_path / "none") == []
+    with TradingRuntime(config, market_state=HELPERS["market_state"], next_capture_at=lambda now: now) as runtime:
+        assert phone_view.overnight_stop_levels(None, open_runtime=opener) == []     # nothing held
+        runtime.db.execute("INSERT INTO executions(id,account,payload,recorded_at) VALUES(?,?,?,?)",
+                           ("e1", "a", json.dumps({"symbol": "AMD", "side": "BUY", "quantity": 2, "price": "99.40"}), "2024-03-11T15:01:00Z"))
+        stop = {"symbol": "AMD", "side": "SELL", "quantity": 2, "order_type": "STOP", "max_notional": "500"}
+        withdrawn = runtime.desk.submit({**stop, "stop_price": "97"})
+        runtime.desk.confirm(withdrawn["ticket_id"])
+        runtime.desk.cancel(withdrawn["ticket_id"])                                  # withdrawn: says nothing
+        unconfirmed = runtime.desk.submit({**stop, "stop_price": "96"})              # never confirmed: says nothing
+        kept = runtime.desk.submit({**stop, "stop_price": "95"})
+        assert runtime.desk.confirm(kept["ticket_id"])["status"] == "ARMED"
+        other = runtime.desk.submit({**stop, "symbol": "TSLA", "stop_price": "200"})  # not held
+        assert phone_view.overnight_stop_levels(None, open_runtime=opener) == []     # still the same day: the stop itself is watching
+        assert runtime.desk.expire_day() >= 2
+        assert unconfirmed["status"] == "AWAITING_CONFIRMATION" and other["status"] in ("AWAITING_CONFIRMATION", "REJECTED")
+    assert phone_view.overnight_stop_levels(None, open_runtime=opener) == [{"symbol": "AMD", "price": "95", "quantity": 2}]
 
 
 def test_the_module_reads_market_data_only():

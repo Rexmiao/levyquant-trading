@@ -35,6 +35,7 @@ class Source:
         self.calls = 0
         self.fail = False
         self.revise = False
+        self.volume = {}                     # bar number -> volume, for a provider that corrects a finished bar's volume
         self.partial = False
         self.descending = False
 
@@ -50,7 +51,7 @@ class Source:
                 close = op-.5 if self.descending else op+.5
                 if self.revise and number == 0:
                     close += .1
-                rows.append([stamp, symbol, op, op+1, op-1, close, 1000])
+                rows.append([stamp, symbol, op, op+1, op-1, close, self.volume.get(number, 1000)])
         frame = pd.DataFrame(rows, columns=["timestamp", "symbol", "open", "high", "low", "close", "volume"])
         if self.partial:
             frame = frame.iloc[:-1]
@@ -196,6 +197,37 @@ def test_revision_is_blocked_without_rewriting_prior_capture(tmp_path):
         assert runtime.capture_once()["status"] == "DATA_REVISION_BLOCKED"
         assert runtime.status()["counts"]["snapshots"] == 1
         assert runtime.status()["counts"]["signals"] == 1
+
+
+def test_a_small_volume_correction_keeps_the_first_volume_and_the_day_goes_on(tmp_path):
+    clock, source = Clock(), Source()
+    with build(tmp_path, clock=clock, source=source) as runtime:
+        runtime.capture_once()
+        first = runtime.db.execute("SELECT payload FROM bars ORDER BY bar_start LIMIT 1").fetchone()[0]
+        source.volume = {0: 999}                                         # 0.1% less, prices untouched: seen on the real service
+        for _ in range(3):
+            clock.value += timedelta(minutes=5)
+            assert runtime.capture_once()["status"] == "CAPTURED"
+        assert runtime.db.execute("SELECT payload FROM bars ORDER BY bar_start LIMIT 1").fetchone()[0] == first
+        notes = [json.loads(row[0]) for row in runtime.db.execute("SELECT payload FROM audit WHERE kind='BAR_VOLUME_REVISION_KEPT_FIRST'")]
+        assert len(notes) == 2 and {note["symbol"] for note in notes} == {"NVDA", "SPY"}        # once per bar, not once per capture
+        assert all(note["first_observed_volume"] == 1000 and note["revised_volume"] == 999 and note["used"] == "first_observed" for note in notes)
+        newest = bytes(runtime.db.execute("SELECT csv FROM snapshots ORDER BY bar_end DESC LIMIT 1").fetchone()[0])
+        assert b",999" not in newest and b",1000" in newest               # what the signal was built on is what is stored
+
+
+def test_a_large_volume_correction_or_one_with_a_price_change_is_still_blocked(tmp_path):
+    for change in ({"volume": {0: 990}}, {"volume": {0: 999}, "revise": True}):
+        folder = tmp_path / str(len(change))
+        folder.mkdir()
+        clock, source = Clock(), Source()
+        with build(folder, clock=clock, source=source) as runtime:
+            runtime.capture_once()
+            for name, value in change.items():
+                setattr(source, name, value)
+            clock.value += timedelta(minutes=5)
+            assert runtime.capture_once()["status"] == "DATA_REVISION_BLOCKED"
+            assert runtime.db.execute("SELECT COUNT(*) FROM audit WHERE kind='BAR_VOLUME_REVISION_KEPT_FIRST'").fetchone()[0] == 0
 
 
 def test_mode_switch_never_executes_old_alert_and_status_retains_policy(tmp_path):
@@ -419,6 +451,23 @@ def test_watch_is_explicit_bounded_sleep_and_stops_after_requested_cycles(tmp_pa
         outcomes = runtime.watch(max_cycles=2, sleeper=sleep)
         assert [row["status"] for row in outcomes] == ["MARKET_CLOSED", "MARKET_CLOSED"]
         assert sleeps and runtime.status()["counts"]["snapshots"] == 0
+
+
+def test_a_second_watch_loop_for_the_same_folder_is_refused_and_disturbs_nothing(tmp_path):
+    clock = Clock("2026-11-26T16:00:00Z")
+    refused = []
+    with build(tmp_path, clock=clock) as runtime:
+        events = lambda: [row[0] for row in runtime.db.execute("SELECT kind FROM audit WHERE kind LIKE 'WATCH_ST%' ORDER BY id")]
+
+        def sleep(seconds):
+            clock.value += timedelta(seconds=seconds)
+            before = events()
+            refused.append(runtime.watch(max_cycles=1, sleeper=lambda _: None))       # a second start while the first one runs
+            assert events() == before == ["WATCH_STARTED"]                              # nothing written, no "stopped" notice
+        assert isinstance(runtime.watch(max_cycles=2, sleeper=sleep), list)
+        assert refused and all(answer["status"] == "WATCH_ALREADY_RUNNING" and answer["orders_submitted"] is False for answer in refused)
+        assert events() == ["WATCH_STARTED", "WATCH_STOPPED"]
+        assert isinstance(runtime.watch(max_cycles=1, sleeper=lambda _: None), list)   # the lock went with the first loop
 
 
 def test_durable_order_terminal_timestamp_and_cancel_state_cannot_regress(tmp_path):

@@ -24,6 +24,7 @@ const ZH = {
   "f.premium": "限价（每股权利金，美元）",
   "new.option": "期权票据需要限额文件里有 options 部分。买入是开仓，卖出是平掉本系统自己买入的合约。合约代码示例：SPY261218C730000。",
   "type.LIMIT": "限价", "type.STOP": "止损", "type.STOP_LIMIT": "止损限价", "type.TRAILING_STOP": "跟踪止损", "type.TRAILING_STOP_LIMIT": "跟踪止损限价",
+  "f.notbefore": "不早于几点发出（纽约时间，如 09:45），可不填",
   "f.target": "目标价（美元），可不填", "f.exitstop": "成交后：止损价（美元），可不填", "f.exittarget": "成交后：目标价（美元），可不填",
   "new.exit": "这里填了止损价，就会多记录一张票据：它在止损价或目标价卖出这些股票，哪个先到算哪个，并且要等这张买单全部成交后才开始盯盘。它需要你另外确认一次。只有盯盘循环在运行时才有效，当天收盘后失效。",
   "ans.exit": "同时记录了成交后的卖出票据：",
@@ -34,8 +35,14 @@ const ZH = {
   "limits.max_working_orders": "同时在途的买单数", "limits.order_quantity": "策略每次交易股数", "limits.stop_child": "止损触发后发出",
   "limits.strategy_id": "策略", "limits.symbols": "策略管理的代码", "limits.max_daily_loss": "当日亏损上限（美元）", "limits.max_daily_loss_edit": "当日亏损到这个数就停止新买入（美元；留空为不设）",
   "limits.change": "修改限额", "limits.save": "保存限额", "limits.saved": "已保存。",
+  "limits.stop_gap_percent": "跳空下限（%）", "limits.stop_gap_edit": "止损触发时已经跳空：比止损价低多少百分比以内照样卖（留空：只按止损价挂单）",
+  "limits.use_margin": "保证金", "limits.use_margin_edit": "股票买入是否使用保证金", "limits.margin.off": "关：只用现金", "limits.margin.on": "开：最多用到券商给出的购买力",
+  "limits.margin.shown.off": "关（只用现金）", "limits.margin.shown.on": "开（按券商给出的购买力）",
+  "limits.margin.note": "保证金默认关闭，要你自己打开。打开后，票据里的股票买入不再按现金检查，而是按券商给这个模拟账户的多头购买力检查；上面的限额照常生效，亏损可能超过你的现金。期权和策略自己的订单无论开关都只用现金。",
   "limits.restart": "保存到你的限额文件，这个面板立刻按新数字执行。已经在运行的盯盘循环要重启后才会用新限额。",
   "a.lossstop": "今日亏损达到上限（当日结果 {r} 美元，上限 {l} 美元）：今天不再开新仓。卖出、平仓、撤单和止损照常；系统没有自动平仓。",
+  "qr.title": "报价记录", "qr.note": "每五秒读一次 SPY、QQQ、系统持有的股票、策略的代码和有价格提醒的代码的报价，存在这台电脑上，留着以后研究。只读行情。双击 scripts\\start-quotes.bat 启动；关掉它的窗口就停止。",
+  "qr.on": "正在记录", "qr.off": "没有在记录", "qr.lines": "今天已记录", "qr.none": "今天还没有记录", "qr.age": "最新一行在 {n} 秒前",
   "nav.ext": "其他市场", "ext.title": "其他市场的读数", "ext.none": "还没有保存的读数。运行 ext-snapshot --every 300 开始记录。",
   "ext.note": "这些是其他市场的读数，不是股票本身的价格；周末时可能偏离。只显示已保存的记录，面板自己不联网读取。它们不进入任何信号或订单。",
   "alerts.test": "发一条测试消息到我的手机", "alerts.testsent": "已发出，请看手机。", "alerts.testfailed": "没有发出：",
@@ -71,17 +78,28 @@ const ZH = {
   "book.realized": "累计已实现盈亏", "book.today": "今日已实现", "book.fills": "成交笔数", "book.shares": "股", "book.contracts": "张（期权）",
   "book.cost": "成本", "book.average": "均价", "book.note": "只包含本系统自己的成交，不含费用，也不含手工建立的持仓。现价与浮动盈亏见每日结果。",
   "book.expired": "已过到期日，结果未记录，请在 App 中核对：", "book.result": "最近一份每日结果",
+  "protect.title": "给持仓设止损", "protect.symbol": "股票", "protect.basis": "按什么设", "protect.by.price": "每股止损价（美元）", "protect.by.loss": "这些股票最多亏多少（美元）",
+  "protect.value": "数额", "protect.record": "记下这张止损",
+  "protect.note": "给系统持有、今天还没有止损的那只股票的全部股数记一张卖出止损。亏损额从成本均价算起，换算成止损价。它是一张票据：要在“票据”里确认之后才开始盯。跨日有效的止损仍然只在常规交易时段、盯盘循环运行时盯着；开盘价低于它时会在开盘时触发。触发后的成交价可能比止损价差，也可能不成交。",
+  "protect.lasts": "有效期", "protect.lasts.kept": "一直有效，直到触发或你撤回", "protect.lasts.today": "只在今天",
+  "protect.done": "已记下，还没有生效。到上面的“票据”里确认它：", "protect.loss": "触发时大约亏损（美元）：", "protect.gain": "触发时大约盈利（美元）：",
+  "protect.refused": "没有记：",
+  "protect.r.TODAYS_SESSION_IS_OVER": "今天已经收盘了。止损只在记下它的那个交易日有效，请在下一个交易日开盘前再记。", "protect.r.NOTHING_HELD_OF_THIS_SYMBOL": "本系统没有持有这只股票。", "protect.r.EVERY_SHARE_ALREADY_HAS_A_STOP_TICKET": "这只股票的每一股今天都已经有止损票据了。想换价位，先撤回那一张。", "protect.r.LARGEST_LOSS_EXCEEDS_THE_COST": "这个亏损额比这些股票的成本还大。", "protect.r.INVALID_LARGEST_LOSS": "亏损额请写成美元数，例如 10000。", "protect.r.INVALID_STOP_PRICE": "止损价请写成价格，例如 673.14。", "protect.r.QUANTITY_EXCEEDS_POLICY": "持有的股数超过了限额里的每单最多股数，请用票据表单分开记。",
   "report.title": "每日报告", "report.none": "还没有每日报告。盯盘循环在收盘前运行时才会写出一份。",
   "report.provisional": "（尚未最终确定）",
+  "review.title": "当日复盘", "review.note": "今天账本里记下了什么，哪些事需要看。只读。手机上发“复盘”、电脑上运行 review 命令，看到的是同一段话。",
+  "review.none": "现在读不出复盘。",
   "events.title": "最近的事件",
   "foot.1": "这个面板运行在你自己的电脑上，也只能从这台电脑访问。在启动它的终端里按 Ctrl+C 停止。",
   "foot.2": "用于学习和研究的软件，按现状提供。本页的任何内容都不构成投资建议。",
   "s.mode": "运行方式", "s.env": "环境", "s.state": "状态", "s.watch": "盯盘循环", "s.gate": "下单入口", "s.unknown": "结果未知的订单",
   "v.running": "运行中", "v.notrunning": "没有运行", "v.paused": "已暂停", "v.active": "正常", "v.open": "已验收", "v.closed": "未验收",
   "mode.ALERT_ONLY": "只提醒", "mode.CONFIRM_BEFORE_SEND": "确认后发送", "mode.AUTO_EXECUTE": "全自动",
-  "b.pause": "暂停", "b.resume": "恢复", "b.confirm": "确认", "b.withdraw": "撤回", "b.yes": "是，确认这张订单", "b.no": "不",
+  "b.pause": "暂停", "b.resume": "恢复", "b.confirm": "确认", "b.withdraw": "撤回", "b.yes": "是，确认这张订单", "b.no": "不", "b.yes.withdraw": "是，撤回",
   "b.queue": "确认（交给盯盘循环）",
   "ask.confirm": "确认后，盯盘循环会把这张订单发到模拟账户，或开始盯这张止损。确定吗？",
+  "ask.withdraw": "撤回这张票据？撤回后不能恢复，要再记一张新的。",
+  "ask.withdraw.stop": "这张止损正在保护你的持仓。撤回后这些股票就没有止损了，而且不能恢复。确定撤回吗？",
   "ask.proposal": "确认后，这条提案会交给盯盘循环发出。确定吗？",
   "a.nowatch": "盯盘循环没有运行：已确认的订单不会发出，已布防的止损没有在保护。",
   "a.unknown": "有 {n} 张订单的结果未知，在对账查明之前不会再发出任何订单。",
@@ -97,7 +115,9 @@ const EN = {
   "limits.max_quantity_per_order": "Most shares per order", "limits.max_notional_per_order": "Most USD per buy order",
   "limits.max_working_orders": "Working buy orders at once", "limits.order_quantity": "Shares the strategy trades", "limits.stop_child": "A fired stop sends",
   "limits.strategy_id": "Strategy", "limits.symbols": "Symbols the strategy manages", "limits.saved": "Saved.", "limits.max_daily_loss": "Daily loss stop (USD)",
+  "limits.stop_gap_percent": "Gap floor (%)", "limits.use_margin": "Margin", "limits.margin.shown.off": "Off (cash only)", "limits.margin.shown.on": "On (the broker's buying power)",
   "a.lossstop": "Daily loss limit reached (today {r} USD, limit {l} USD): nothing new is opened today. Sells, closes, cancels and stops go on; nothing was flattened.",
+  "qr.on": "Recording", "qr.off": "Not recording", "qr.lines": "Recorded today", "qr.none": "Nothing recorded today", "qr.age": "newest line {n} seconds ago",
   "nav.ext": "Other markets", "ext.title": "Readings from other markets", "ext.none": "No saved readings yet. Run ext-snapshot --every 300 to start recording.",
   "ext.note": "Readings of other markets, not prices of the stocks themselves; at the weekend they can trade away. Only saved records are shown: the panel itself fetches nothing. They feed no signal and no order.",
   "pa.on.live": "Overnight session is on. Latest confirmed prices:", "pa.on.last": "Last overnight session, latest confirmed prices:", "pa.on.none": "no confirmed overnight price yet", "pa.on.error": "the overnight quotes were not read this round",
@@ -119,13 +139,19 @@ const EN = {
   "book.realized": "Realised in total", "book.today": "Realised today", "book.fills": "Fills", "book.shares": "shares", "book.contracts": "contracts (option)",
   "book.cost": "cost", "book.average": "average", "book.note": "Only this system's own fills, without fees, and without positions opened by hand. Current prices and unrealised profit are in the daily result.",
   "book.expired": "Past expiry, outcome not recorded, check the app: ", "book.result": "Latest daily result",
+  "protect.done": "Recorded, not active yet. Confirm it under Tickets above: ", "protect.loss": "Loss at the stop, about (USD): ", "protect.gain": "Gain at the stop, about (USD): ",
+  "protect.refused": "Not recorded: ",
+  "protect.r.TODAYS_SESSION_IS_OVER": "Today's session is over. A stop lasts for the trading day it is recorded on: record it on the next trading day, before the open.", "protect.r.NOTHING_HELD_OF_THIS_SYMBOL": "The system holds none of this stock.", "protect.r.EVERY_SHARE_ALREADY_HAS_A_STOP_TICKET": "Every share of it already has a stop ticket today. Withdraw that one first if you want another level.", "protect.r.LARGEST_LOSS_EXCEEDS_THE_COST": "That loss is larger than what these shares cost.", "protect.r.INVALID_LARGEST_LOSS": "Write the loss as an amount in USD, such as 10000.", "protect.r.INVALID_STOP_PRICE": "Write the stop price as a price, such as 673.14.", "protect.r.QUANTITY_EXCEEDS_POLICY": "More shares are held than your limits allow in one order. Record it in parts with the ticket form.",
   "report.none": "No daily report yet. One is written when the watch loop runs before the close.", "report.provisional": "(not final yet)",
+  "review.none": "The review cannot be read right now.",
   "s.mode": "Mode", "s.env": "Environment", "s.state": "State", "s.watch": "Watch loop", "s.gate": "Order gate", "s.unknown": "Unknown outcomes",
   "v.running": "running", "v.notrunning": "NOT running", "v.paused": "PAUSED", "v.active": "active", "v.open": "accepted", "v.closed": "not accepted",
   "mode.ALERT_ONLY": "Alert only", "mode.CONFIRM_BEFORE_SEND": "Confirm before send", "mode.AUTO_EXECUTE": "Fully automatic",
-  "b.pause": "Pause", "b.resume": "Resume", "b.confirm": "Confirm", "b.withdraw": "Withdraw", "b.yes": "Yes, confirm this order", "b.no": "No",
+  "b.pause": "Pause", "b.resume": "Resume", "b.confirm": "Confirm", "b.withdraw": "Withdraw", "b.yes": "Yes, confirm this order", "b.no": "No", "b.yes.withdraw": "Yes, withdraw it",
   "b.queue": "Confirm (hand to the watch loop)",
   "ask.confirm": "Once confirmed, the watch loop sends this order to the paper account, or starts watching this stop. Confirm?",
+  "ask.withdraw": "Withdraw this ticket? It cannot be brought back: you would record a new one.",
+  "ask.withdraw.stop": "This stop is protecting your shares. Once withdrawn they have no stop, and it cannot be brought back. Withdraw it?",
   "ask.proposal": "Once confirmed, this proposal is handed to the watch loop to send. Confirm?",
   "a.nowatch": "The watch loop is NOT running: confirmed orders are not sent and armed stops are NOT protecting.",
   "a.unknown": "{n} order(s) have an unknown outcome. Nothing more is sent until they are reconciled.",
@@ -147,6 +173,7 @@ let language = "en";
 let state = null;
 let offline = false;
 let asking = null;                      // the id of the row showing "are you sure"
+let withdrawing = null;                 // the id of the row showing "withdraw this?"
 let busy = false;                       // a command is on its way: a second click must not send it twice
 let pendingTicket = null;               // in fully automatic mode, a ticket waiting for "yes" before it is recorded
 const english = {};
@@ -203,6 +230,7 @@ async function send(action, body) {
   let result;
   try { result = await api("/api/act/" + action, body || {}); } catch (error) { result = { status: "FAILED", reason: String(error) }; }
   asking = null;
+  withdrawing = null;
   pendingTicket = null;
   const refused = result.status === "REJECTED" || result.status === "FAILED" || result.confirmation || result.cancellation
     || result.status === "CONFIRMATION_REJECTED";
@@ -264,6 +292,7 @@ function showFields() {
 function stat(key, value, tone, extra) {
   return el("div", { class: "stat" }, el("div", { class: "k" }, t(key)), el("div", { class: "v" + (tone ? " " + tone : "") }, value), extra || "");
 }
+const WITHDRAWABLE = ["AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED", "WAITING_FOR_FILL", "SCHEDULED"];
 function needsAttention(ticket) {
   const text = (ticket.reason || "") + " " + (ticket.warning || "");
   return /NOT protect|NO WATCH LOOP|unknown outcome|SUBMISSION_UNKNOWN/i.test(text) || ticket.status === "SUBMISSION_UNKNOWN"
@@ -279,6 +308,7 @@ function render() {
   // A pending "are you sure" belongs to one row; when that row is gone or no longer confirmable, so is the question.
   if (asking && state && !state.tickets.some((ticket) => ticket.ticket_id === asking && ticket.status === "AWAITING_CONFIRMATION")
       && !state.proposals.some((proposal) => proposal.id === asking)) asking = null;
+  if (withdrawing && state && !state.tickets.some((ticket) => ticket.ticket_id === withdrawing && WITHDRAWABLE.includes(ticket.status))) withdrawing = null;
   if (state) $("#new-note").textContent = t(state.mode === "AUTO_EXECUTE" ? "new.note.auto" : state.mode === "ALERT_ONLY" ? "new.note.alert" : "new.note");
   if (!state) {
     $("#alerts").replaceChildren(offline ? el("div", { class: "alert" }, t("a.offline")) : "");
@@ -300,7 +330,7 @@ function render() {
   if (state.paused) alerts.push(el("div", { class: "alert info" }, t("a.paused")));
   if (state.entry_block) alerts.push(el("div", { class: "alert" }, t("a.lossstop", { r: String(state.entry_block.result), l: String(state.entry_block.limit) })));
   if (!state.acceptance_recorded) alerts.push(el("div", { class: "alert info" }, t("a.gate")));
-  for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID", "WAITING_FOR_FILL", "NOT_ARMED"].includes(item.status))) {
+  for (const ticket of state.tickets.filter((item) => needsAttention(item) && ["ARMED", "PENDING_SEND", "TRIGGERED", "SUBMISSION_UNKNOWN", "TRIGGERED_NOTHING_SENT", "TRIGGER_INVALID", "WAITING_FOR_FILL", "NOT_ARMED", "SCHEDULED"].includes(item.status))) {
     alerts.push(el("div", { class: "alert" }, el("strong", null, t("a.ticket")), " ", el("span", { class: "mono" }, ticket.order), el("br"), ticket.warning || ticket.reason));
   }
   $("#alerts").replaceChildren(...alerts);
@@ -310,10 +340,15 @@ function render() {
     if (asking === ticket.ticket_id) {
       actions.append(el("span", null, t("ask.confirm")), button(t("b.yes"), "go", () => command("ticket-confirm", { id: ticket.ticket_id })),
         button(t("b.no"), "", () => { asking = null; render(); }));
+    } else if (withdrawing === ticket.ticket_id) {
+      // Nothing is withdrawn by one click: the row asks, and the safe answer comes first.
+      const guards = ["ARMED", "WAITING_FOR_FILL"].includes(ticket.status);
+      actions.append(el("span", null, t(guards ? "ask.withdraw.stop" : "ask.withdraw")), button(t("b.no"), "", () => { withdrawing = null; render(); }),
+        button(t("b.yes.withdraw"), "danger", () => command("ticket-cancel", { id: ticket.ticket_id, sure: true })));
     } else {
       if (ticket.status === "AWAITING_CONFIRMATION") actions.append(button(t("b.confirm"), "go", () => { asking = ticket.ticket_id; render(); }));
-      if (["AWAITING_CONFIRMATION", "PENDING_SEND", "ARMED", "WAITING_FOR_FILL"].includes(ticket.status)) {
-        actions.append(button(t("b.withdraw"), "danger", () => command("ticket-cancel", { id: ticket.ticket_id })));
+      if (WITHDRAWABLE.includes(ticket.status)) {
+        actions.append(button(t("b.withdraw"), "danger", () => { withdrawing = ticket.ticket_id; asking = null; render(); }));
       }
     }
     return el("tr", needsAttention(ticket) ? { class: "attention" } : null,
@@ -343,8 +378,9 @@ function render() {
   if (!state.limits) {
     limits.replaceChildren(el("p", { class: "empty" }, t("limits.none")));
   } else {
-    const rows = ["strategy_id", "max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss", "stop_child"]
+    const rows = ["strategy_id", "max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss", "stop_gap_percent", "stop_child"]
       .map((name) => el("tr", null, el("th", { scope: "row" }, t("limits." + name)), el("td", { class: "mono" }, String(state.limits[name] ?? "—"))));
+    rows.push(el("tr", null, el("th", { scope: "row" }, t("limits.use_margin")), el("td", null, t(state.limits.use_margin ? "limits.margin.shown.on" : "limits.margin.shown.off"))));
     rows.push(el("tr", null, el("th", { scope: "row" }, t("limits.symbols")), el("td", { class: "mono" }, state.symbols.join(", "))));
     limits.replaceChildren(el("table", null, el("tbody", null, ...rows)));
   }
@@ -354,6 +390,7 @@ function render() {
   edit.hidden = !(state.limits && state.limits_editable);
   if (!edit.hidden && !limitsDirty) {
     for (const name of LIMIT_FIELDS) $("#limits-form").elements[name].value = state.limits[name] ?? "";
+    $("#limits-form").elements.use_margin.value = state.limits.use_margin ? "on" : "off";
   }
 
   const book = $("#book-body"), held = state.book || {};
@@ -381,6 +418,14 @@ function render() {
     }
     book.replaceChildren(...parts);
   }
+  // The stop form lists the stocks held. It is filled when the list changes and otherwise left to the person.
+  const stocks = (held.positions || []).filter((item) => item.instrument !== "OPTION").map((item) => item.symbol);
+  const guard = $("#protect-form");
+  guard.hidden = !stocks.length || !state.limits;
+  if (guard.dataset.stocks !== stocks.join(",")) {
+    guard.dataset.stocks = stocks.join(",");
+    guard.elements.symbol.replaceChildren(...stocks.map((symbol) => el("option", { value: symbol }, symbol)));
+  }
 
   renderIdeas(state.ideas || []);
   renderPriceAlerts(state);
@@ -394,6 +439,7 @@ function render() {
     report.replaceChildren(el("p", { class: "fine" }, state.report.date + (state.report.final ? "" : " " + t("report.provisional"))),
       el("pre", { class: "report" }, state.report.text));
   }
+  $("#review-body").textContent = state.review && state.review.text ? state.review.text : t("review.none");
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }
@@ -425,14 +471,36 @@ function addPriceAlert(event) {
   if (data.note.trim()) body.note = data.note.trim();
   ideaAction("price-alert-add", body, () => event.target.reset(), "#pa-answer");
 }
-const LIMIT_FIELDS = ["max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss"];
+async function recordStop(event) {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  const form = $("#protect-form"), body = { symbol: form.elements.symbol.value };
+  body[form.elements.basis.value] = form.elements.value.value.trim();
+  if (form.elements.lasts.value === "today") body.today_only = true;
+  let result;
+  try { result = await api("/api/act/protect", body); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
+  const answer = $("#protect-answer");
+  if (result.status === "REJECTED" || result.status === "FAILED" || !result.protects) {
+    answer.replaceChildren(el("div", { class: "verdict-no" }, el("strong", null, t("protect.refused")), " ",
+      ("protect.r." + result.reason) in EN ? el("span", null, t("protect.r." + result.reason)) : el("span", { class: "mono" }, String(result.reason || result.status))));
+  } else {
+    const loss = String(result.protects.loss_at_stop_usd);
+    answer.replaceChildren(el("div", { class: "verdict-ok" }, el("strong", null, t("protect.done")), el("div", { class: "ordertext" }, result.order || ""),
+      el("p", null, loss.startsWith("-") ? t("protect.gain") + loss.slice(1) : t("protect.loss") + loss)));
+    form.elements.value.value = "";
+  }
+  await refresh();
+}
+const LIMIT_FIELDS = ["max_quantity_per_order", "max_notional_per_order", "max_working_orders", "order_quantity", "max_daily_loss", "stop_gap_percent"];
 let limitsDirty = false;
 async function saveLimits(event) {
   event.preventDefault();
   if (busy) return;
   const form = event.target.elements;
-  const limits = { max_notional_per_order: form.max_notional_per_order.value.trim(), max_daily_loss: form.max_daily_loss.value.trim() };
+  const limits = { max_notional_per_order: form.max_notional_per_order.value.trim(), max_daily_loss: form.max_daily_loss.value.trim(), stop_gap_percent: form.stop_gap_percent.value.trim() };
   for (const name of ["max_quantity_per_order", "max_working_orders", "order_quantity"]) limits[name] = Number(form[name].value);
+  limits.use_margin = form.use_margin.value === "on";
   busy = true;
   let result;
   try { result = await api("/api/act/limits-change", { limits }); } catch (error) { result = { status: "FAILED", reason: String(error) }; } finally { busy = false; }
@@ -504,7 +572,16 @@ let alertDirty = false;                 // the person is editing the alert table
 function age(seconds) {
   return seconds < 90 ? seconds + " s" : seconds < 5400 ? Math.round(seconds / 60) + " min" : Math.round(seconds / 3600) + " h";
 }
+function renderQuoteRecord(state) {
+  const record = state.quote_record;
+  if (!record) { $("#qr-state").textContent = t("qr.off"); $("#qr-file").textContent = ""; return; }
+  const lines = Object.entries(record.lines_today || {}).map(([symbol, count]) => symbol + " " + count);
+  $("#qr-state").textContent = t(record.running ? "qr.on" : "qr.off") + " · " + (lines.length ? t("qr.lines") + ": " + lines.join(", ") : t("qr.none"))
+    + (record.running && typeof record.newest_line_age_seconds === "number" ? " · " + t("qr.age", { n: record.newest_line_age_seconds }) : "");
+  $("#qr-file").textContent = record.file || "";
+}
 function renderExternal(state) {
+  renderQuoteRecord(state);
   const readings = state.external || [], settings = state.alert_settings || {};
   const byId = Object.fromEntries(readings.map((item) => [item.source + "|" + item.id, item]));
   const watching = settings.watching || readings.filter((item) => item.source !== "composite").map((item) => ({ source: item.source, id: item.id }));
@@ -616,6 +693,7 @@ function start() {
   $("#pa-form").addEventListener("submit", addPriceAlert);
   $("#pc-enabled").addEventListener("change", (event) => ideaAction("phone-confirm", { enabled: event.target.checked }, null, "#pa-answer"));
   $("#limits-form").addEventListener("submit", saveLimits);
+  $("#protect-form").addEventListener("submit", recordStop);
   $("#limits-form").addEventListener("input", () => { limitsDirty = true; $("#limits-answer").textContent = ""; });
   $("#group-form").addEventListener("submit", addGroup);
   $("#notify-test").addEventListener("click", async () => {
@@ -635,7 +713,7 @@ $("#ticket").addEventListener("submit", (event) => {
                      max_notional: data.max_notional.trim() };
     // The system knows two option actions: a buy opens, a sell closes what it bought.
     if (option) Object.assign(ticket, { instrument_type: "OPTION", open_close: data.side === "BUY" ? "OPEN" : "CLOSE" });
-    for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "target_price"]) {
+    for (const name of ["limit_price", "stop_price", "trail_type", "trail_value", "limit_offset", "target_price", "not_before"]) {
       const label = $(`#ticket [name="${name}"]`).closest("label");
       if (!label.hidden && data[name].trim() !== "") ticket[name] = data[name].trim();
     }

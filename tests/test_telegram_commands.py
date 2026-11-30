@@ -211,7 +211,7 @@ def test_reading_words_are_answered_by_the_view_and_change_nothing(tmp_path):
     assert external_alerts.load_rules(tmp_path) == before
     guide = handle(tmp_path, "帮助", now=NOW, view=view)
     assert guide == telegram_commands.GUIDE == handle(tmp_path, "/help", now=NOW, view=view) and len(guide) < 3500
-    for word in ("系统", "持仓", "票据", "想法", "状态", "阈值 NVDA 1.5", "提醒 开", "时段 周末", "手机上不能做的", "改限额"):
+    for word in ("系统", "持仓", "票据", "想法", "状态", "阈值 NVDA 1.5", "提醒 开", "时段 周末", "手机上不能做的", "改每单股数和金额", "亏损上限 15000", "跳空 5"):
         assert word in guide, word
     assert handle(tmp_path, "帮助", now=NOW) == HELP                             # without the reader, the short list as before
     # Still nothing about orders, with or without the view.
@@ -251,6 +251,19 @@ def test_the_phone_views_read_the_journal_and_never_create_one(tmp_path):
         mode_before = runtime.policy()
     texts = {kind: phone_view.text(None, kind, open_runtime=opener) for kind in phone_view.KINDS}
     assert "AMD 2 股" in texts["positions"] and "不含实时报价" in texts["positions"]
+    # With a quote for the stock the view says the price, the result and how old the quote is; without a usable one it stays as it was.
+    from datetime import datetime, timezone
+    asked = []
+    quote = lambda names: asked.append(list(names)) or {"AMD": {"price": "101.40", "at": datetime(2024, 3, 11, 15, 30, tzinfo=timezone.utc)},
+                                                        "TSLA": {"price": "1", "at": None}}
+    priced = phone_view.text(None, "positions", open_runtime=opener, quotes=quote)
+    assert asked == [["AMD"]] and "现价 101.40，浮动盈亏 4.00 美元" in priced and "纽约 03-11 11:30" in priced and "不是盘前、盘后或夜盘" in priced
+    assert "不含实时报价" not in priced and "没有可用报价" not in priced
+
+    def failing(names):
+        raise OSError("no quote")
+    for unusable in (failing, lambda names: {}, lambda names: {"AMD": {"price": "101.40", "at": None}}, lambda names: {"AMD": {"price": "x", "at": NOW}}):
+        assert "不含实时报价" in phone_view.text(None, "positions", open_runtime=opener, quotes=unusable)
     assert "AWAITING_CONFIRMATION" in texts["tickets"] and "BUY, 2, AMD, LIMIT" in texts["tickets"] and "要在电脑上做" in texts["tickets"]
     assert "MU 看多" in texts["ideas"] and "入场 100，止损 95" in texts["ideas"] and "不是订单" in texts["ideas"]
     assert "CONFIRM_BEFORE_SEND" in texts["system"] and "没有运行" in texts["system"]
@@ -276,3 +289,52 @@ def test_the_phone_views_read_the_journal_and_never_create_one(tmp_path):
     source = Path(phone_view.__file__).read_text(encoding="utf-8")
     for word in (".submit(", ".confirm(", ".cancel(", ".pause(", ".resume(", "request_confirmation"):
         assert word not in source, word
+
+
+# ---- the button under the answer to a stop request ----------------------------------------------------------------
+
+def pressed(update_id, data, *, chat=CHAT, sender=None, kind="private", bot=False):
+    return {"update_id": update_id, "callback_query": {"id": "q" + str(update_id), "data": data, "from": {"id": int(sender or chat), "is_bot": bot},
+                                                       "message": {"chat": {"id": int(chat), "type": kind}}}}
+
+
+def test_the_answer_to_a_stop_request_carries_one_button_and_tapping_it_is_the_confirmation(ready):
+    codes = []
+    stop = lambda symbol, basis, value: "已记下，还没有生效：卖出止损 MU 900 股。点下面的按钮确认，或者只回这四位确认码 4821，它才开始盯盘。"
+    sure = lambda code: codes.append(code) or "🛡 已确认：卖出止损 MU 900 股\n已开始盯盘。"
+    result, telegram, _ = run(ready, message(1, "止损 MU 673"), message(2, "持仓"), stop=stop, stop_confirm=sure, view=lambda what: "view")
+    assert result["handled"] == 2 and telegram.requests[0]["allowed_updates"] == ["message", "callback_query"]
+    offered, plain = telegram.sent
+    assert offered["reply_markup"] == {"inline_keyboard": [[{"text": "✅ 确认这张止损", "callback_data": "stop:4821"}]]}
+    assert "reply_markup" not in plain                                      # only the answer to a stop request gets a button
+    result, telegram, _ = run(ready, pressed(3, "stop:4821"), stop=stop, stop_confirm=sure)
+    assert result["handled"] == 1 and codes == ["4821"]
+    assert telegram.sent[0] == {"callback_query_id": "q3"} and "已开始盯盘" in telegram.sent[1]["text"]
+
+
+def test_a_button_tapped_by_anyone_else_or_carrying_anything_else_does_nothing(ready):
+    codes = []
+    sure = lambda code: codes.append(code) or "ok"
+    strangers = [pressed(1, "stop:4821", sender="999"), pressed(2, "stop:4821", chat="-100200", kind="group"), pressed(3, "stop:4821", bot=True),
+                 pressed(4, "confirm:4821"), pressed(5, "stop:48211"), pressed(6, "stop:4821; pause"), {"update_id": 7, "callback_query": {"id": "q7"}}]
+    result, telegram, _ = run(ready, *strangers, stop_confirm=sure)
+    assert result == {"status": "TELEGRAM_COMMANDS_POLLED", "handled": 0, "ignored": 7, "skipped": 0} and codes == [] and telegram.sent == []
+    result, telegram, _ = run(ready, pressed(8, "stop:4821"))               # no stop function given: the button means nothing
+    assert result["handled"] == 0 and telegram.sent == []
+
+
+def test_a_text_that_only_looks_like_a_code_offer_gets_no_button(ready):
+    view = lambda what: "确认码 4821"                                        # the same words in an answer to something else
+    result, telegram, _ = run(ready, message(1, "持仓"), view=view, stop=lambda *a: "x", stop_confirm=lambda code: "y")
+    assert result["handled"] == 1 and "reply_markup" not in telegram.sent[0]
+
+
+def test_a_change_of_a_soft_limit_gets_its_own_button_and_the_tap_confirms_it(ready):
+    codes = []
+    limit = lambda name, value: "要修改：当日亏损上限 50 美元 → 15000 美元。点下面的按钮确认，或者只回这四位确认码 4821。"
+    sure = lambda code: codes.append(code) or "已修改：当日亏损上限 50 美元 → 15000 美元"
+    result, telegram, _ = run(ready, message(1, "亏损上限 15000"), limit=limit, stop_confirm=sure)
+    assert result["handled"] == 1
+    assert telegram.sent[0]["reply_markup"] == {"inline_keyboard": [[{"text": "✅ 确认修改", "callback_data": "limit:4821"}]]}
+    result, telegram, _ = run(ready, pressed(2, "limit:4821"), limit=limit, stop_confirm=sure)
+    assert result["handled"] == 1 and codes == ["4821"] and "已修改" in telegram.sent[1]["text"]

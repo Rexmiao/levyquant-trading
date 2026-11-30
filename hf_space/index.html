@@ -19,6 +19,7 @@
   <nav aria-label="Sections" data-i18n-label="aria.sections">
     <a href="#demo" data-i18n="nav.demo">Demo</a>
     <a href="#how" data-i18n="nav.how">How it works</a>
+    <a href="#new" data-i18n="nav.new">What it does now</a>
     <a href="#verified" data-i18n="nav.verified">What is verified</a>
     <a href="#run" data-i18n="nav.run">Run it yourself</a>
   </nav>
@@ -33,7 +34,7 @@
   <p class="eyebrow" data-i18n="hero.eyebrow">PAPER ONLY · OPEN SOURCE · RUNS ON YOUR OWN COMPUTER</p>
   <h1 data-i18n="hero.title">A trading back end you can read, run and check.</h1>
   <p class="lead" data-i18n="hero.lead">The Lévy Quant Trading System runs on your own computer against a moomoo paper account. It captures 5-minute bars, produces signals, applies limits you set yourself, sends orders, and reconciles every one of them with the broker.</p>
-  <p class="status" role="note"><strong data-i18n="hero.status.label">Status.</strong> <span data-i18n="hero.status">Paper trading only. Live trading is not implemented. Through this system, one limit order has been placed, read back and cancelled on a real paper account so far, on a day the market was closed. Fills, sells, stops and everything else have only been tested offline against a fake broker. Behaviour during market hours has not been checked at all.</span></p>
+  <p class="status" role="note"><strong data-i18n="hero.status.label">Status.</strong> <span data-i18n="hero.status">Paper trading only. Live trading is not implemented. On 2026-11-30 the system ran through its first regular session on a real paper account: one buy, sent at a chosen time, filled, and the close-of-day job ran. A sell, a stop firing and a restart while holding shares have not been seen on a real account yet; they have only been tested offline against a fake broker.</span></p>
   <p class="actions">
     <a class="button primary" href="#demo" data-i18n="hero.try">Try the order desk</a>
     <a class="button" href="https://github.com/Rexmiao/levyquant-trading" target="_blank" rel="noopener noreferrer" data-i18n="hero.source">Source on GitHub</a>
@@ -153,14 +154,30 @@
   </div>
 </section>
 
+<section id="new" aria-labelledby="new-title">
+  <p class="eyebrow" data-i18n="new.eyebrow">ADDED SINCE THE FIRST PAPER SESSION</p>
+  <h2 id="new-title" data-i18n="new.title">What the system does now</h2>
+  <p class="lead" data-i18n="new.lead">These run on your own computer, not on this page: the demo above covers the order checks and the stop logic only. Which of them were seen on a real paper account is in the table below.</p>
+  <div class="cards">
+    <article><h3 data-i18n="new.1.t">An order sent at a time you choose</h3><p data-i18n="new.1.b">A limit ticket can carry a time of the regular session. You confirm it now; the watch loop sends it at that time, once, with every usual check then. A time that was missed is not made up for.</p></article>
+    <article><h3 data-i18n="new.2.t">A buy together with its exit</h3><p data-i18n="new.2.b">A buy ticket can be recorded with a stop, and a target if you want one. The exit starts watching only once the buy has filled in full, and whichever level is reached first sends the one sell.</p></article>
+    <article><h3 data-i18n="new.3.t">A stop is not taken away by one click</h3><p data-i18n="new.3.b">Withdrawing a stop that is watching your shares asks a second time, with the safe answer first. When it is withdrawn, your phone is told that those shares have no stop.</p></article>
+    <article><h3 data-i18n="new.4.t">The overnight session: told, never traded</h3><p data-i18n="new.4.b">From 20:00 to 04:00 New York time the collector reads overnight prices. It rings when a price alert is reached, or when a price falls under the stop of the last trading day. It sends no order: the paper account takes none overnight.</p></article>
+    <article><h3 data-i18n="new.5.t">Margin is a switch, and it is off</h3><p data-i18n="new.5.b">Buys are checked against cash. Only if you switch margin on in your limits are stock buys from a ticket checked against the buying power the broker states instead; every other limit stays, and a loss can then exceed your cash.</p></article>
+    <article><h3 data-i18n="new.6.t">The review of the day</h3><p data-i18n="new.6.b">One command, one word on the phone or one section of the panel says what the ledger recorded that day and what needs a look: a stop that was withdrawn, a daily loss limit reached, captures that stopped.</p></article>
+    <article><h3 data-i18n="new.7.t">Quotes recorded every few seconds</h3><p data-i18n="new.7.b">A separate program writes the quotes of the watched symbols to a local file about every five seconds, for study later. It is not tick data, it stays on your computer, and it has no path to an order.</p></article>
+    <article><h3 data-i18n="new.8.t">One start file, one watch loop</h3><p data-i18n="new.8.b">One double-click starts whichever part is not running: collector, watch loop, quote recorder, panel. A second watch loop for the same folder is refused, and the one that runs is not disturbed.</p></article>
+  </div>
+</section>
+
 <section id="verified" aria-labelledby="verified-title">
   <p class="eyebrow" data-i18n="ver.eyebrow">EVIDENCE, KEPT APART</p>
   <h2 id="verified-title" data-i18n="ver.title">What is verified, and what is not</h2>
   <div class="scroll"><table class="evidence">
     <tbody>
-      <tr><th scope="row" data-i18n="ver.real.t">Accepted on a real paper account</th><td data-i18n="ver.real.b">Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session.</td></tr>
-      <tr><th scope="row" data-i18n="ver.off.t">Offline tests only</th><td data-i18n="ver.off.b">Fills and sells, order tickets, stops and trailing stops, limits, the close-of-day job, restart and recovery. Fake broker, fake quotes.</td></tr>
-      <tr><th scope="row" data-i18n="ver.none.t">Not verified anywhere yet</th><td data-i18n="ver.none.b">Behaviour during market hours, and a full trading day in any mode.</td></tr>
+      <tr><th scope="row" data-i18n="ver.real.t">Accepted on a real paper account</th><td data-i18n="ver.real.b">Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. On 2026-11-30, one regular session with the watch loop running: a buy ticket sent at its chosen time and filled in full, the quote-age rule on real quotes, the daily loss stop, the close-of-day job, the review of the day, the quote recorder, and overnight prices read from the provider.</td></tr>
+      <tr><th scope="row" data-i18n="ver.off.t">Offline tests only</th><td data-i18n="ver.off.b">Sells, a stop or a target firing, a buy with its exit, trailing stops, the margin switch, the overnight alerts being reached, option orders, restart and recovery. Fake broker, fake quotes.</td></tr>
+      <tr><th scope="row" data-i18n="ver.none.t">Not verified anywhere yet</th><td data-i18n="ver.none.b">A sell on a real account, a restart while holding shares, the fully automatic mode during a session, and more than one session in a row.</td></tr>
     </tbody>
   </table></div>
   <p class="muted" data-i18n="ver.note">Passing offline tests does not mean the real service behaves the same way. This page's demo is offline logic too: it shows the rules, not a trading record. There is no performance to report yet.</p>
