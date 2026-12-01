@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .runtime import RuntimeConfig, TradingRuntime, resolve_runtime_dir
 
-KINDS = ("positions", "tickets", "ideas", "system", "prices", "stops", "overnight", "review")
+KINDS = ("positions", "tickets", "ideas", "system", "prices", "stops", "overnight", "review", "fills")
 MAX_ROWS = 8
 _VIEW = {"LONG": "看多", "EXIT": "退出", "WATCH": "关注"}
 
@@ -360,6 +360,12 @@ def _review(runtime):
     return day_review.text(runtime.runtime_dir, now=_at(runtime.clock()))
 
 
+def _fills(runtime):
+    from . import execution_quality
+    from .veighna_bridge import _at
+    return execution_quality.text(runtime.runtime_dir, now=_at(runtime.clock()))
+
+
 def _stops(runtime):
     """Shares this system holds that no stop of today is watching. Empty when every share is covered.
 
@@ -394,4 +400,4 @@ def _stops(runtime):
                       "在票据表单里记的止损只在当天有效，隔夜的持仓要重新记一张。"])
 
 
-_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices, "stops": _stops, "overnight": _overnight, "review": _review}
+_TEXTS = {"positions": _positions, "tickets": _tickets, "ideas": _ideas, "system": _system, "prices": _prices, "stops": _stops, "overnight": _overnight, "review": _review, "fills": _fills}

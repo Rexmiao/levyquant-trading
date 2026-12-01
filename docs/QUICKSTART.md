@@ -49,6 +49,7 @@ Send your bot one of these and it answers within seconds. The collector window m
 | `prices` · `price NVDA above 200` | Your price alerts; set one |
 | `stops` · `overnight` | Shares without a stop today; the latest overnight-session prices |
 | `review` | What the ledger recorded today and what needs a look |
+| `tca` | Today's filled orders against the prices around them |
 | `stop MU 673` · `stop MU loss 10000` | Record a sell stop for the MU shares the system holds: at that price, or so that they lose at most that many USD from their cost |
 | the button under that answer, or just the four digits | The confirmation: only now does the stop start watching |
 | `confirm` | Only if you turned it on at the computer: say yes to an order that is waiting, with a one-time code |
@@ -87,6 +88,7 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | See or change your limits | `& $py -m trading_system limits` · `... limits --set max_quantity_per_order=2` |
 | Switch margin on or off (off unless you switch it on) | `& $py -m trading_system limits --set use_margin=on` |
 | Set a stop for shares held | `& $py -m trading_system ... protect --symbol MU --max-loss 10000` (or `--stop-price 673`), then `ticket-confirm <id>` |
+| Fill quality of a day | `& $py -m trading_system --runtime-dir $run tca` · `... tca --date 2026-11-30` |
 | The review of a day | `& $py -m trading_system --runtime-dir $run review` · `... review --date 2026-11-30` |
 | Send a test message to the phone | `& $py -m trading_system notify-test` |
 | See which parts are running | `& $py -m trading_system --runtime-dir $run start-all --status` |

@@ -49,6 +49,7 @@
 | `价格` · `价格 NVDA 高于 200` | 你的价格提醒；设一个 |
 | `止损` · `夜盘` | 今天没有止损的持仓；夜盘最近读到的价格 |
 | `复盘` | 今天账本里记下了什么，哪些事需要看 |
+| `成交质量` | 今天成交的订单和它前后的价格比 |
 | `止损 MU 673` · `止损 MU 亏 10000` | 给系统持有的 MU 记一张卖出止损：按这个价格，或让这些股票从成本算起最多亏这么多美元 |
 | 点那条回答下面的按钮，或只回四位数字 | 确认：这之后止损才开始盯盘 |
 | `确认` | 只有在电脑上打开过才有效：用一次性确认码同意一笔在等的订单 |
@@ -87,6 +88,7 @@ $run = "$env:LOCALAPPDATA\TradingSystem\runtime"
 | 看或改限额 | `& $py -m trading_system limits` · `... limits --set max_quantity_per_order=2` |
 | 打开或关闭保证金（不打开就是关着的） | `& $py -m trading_system limits --set use_margin=on` |
 | 给持仓设止损 | `& $py -m trading_system ... protect --symbol MU --max-loss 10000`（或 `--stop-price 673`），然后 `ticket-confirm <id>` |
+| 某一天的成交质量 | `& $py -m trading_system --runtime-dir $run tca` · `... tca --date 2026-11-30` |
 | 某一天的复盘 | `& $py -m trading_system --runtime-dir $run review` · `... review --date 2026-11-30` |
 | 给手机发测试消息 | `& $py -m trading_system notify-test` |
 | 看哪些部分在运行 | `& $py -m trading_system --runtime-dir $run start-all --status` |

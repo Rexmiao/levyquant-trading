@@ -818,7 +818,8 @@ class OrderDesk:
                     return stop("NOT_SENT", error.code, final=True)
                 economics = {"symbol": spec.symbol, "side": spec.side, "quantity": spec.quantity, "price": spec.limit_price,
                              "quote_at": self._stamp(quote[1]), "broker_namespace": namespace, "origin": spec.origin,
-                             "ticket_id": ticket_id}
+                             # The price the decision to send was made on: what the fill is later measured against.
+                             "quote_price": format(quote[0], "f"), "ticket_id": ticket_id}
                 with rt._transaction():
                     if self._row(ticket_id)["status"] != ("TRIGGERED" if is_child else "PENDING_SEND"):
                         return 0                         # withdrawn while the checks ran: nothing is sent

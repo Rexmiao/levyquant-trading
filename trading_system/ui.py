@@ -89,7 +89,7 @@ def snapshot(runtime, *, limits_editable=False):
             "proposals": [{key: row[key] for key in ("id", "created_at", "status", "reason", "mode")} for row in status["recent_proposals"]],
             "limits": limits, "limits_editable": bool(limits_editable), "symbols": list(runtime.symbols),
             "report": {"date": report.get("date"), "text": report.get("report"), "final": report.get("final")},
-            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "overnight": _overnight(runtime), "quote_record": _quote_record(runtime), "review": _review(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
+            "ideas": _ideas(runtime), "price_alerts": _price_alerts(runtime), "overnight": _overnight(runtime), "quote_record": _quote_record(runtime), "review": _review(runtime), "fills": _fills(runtime), "phone_confirm": _phone_confirm(runtime), "external": external, "alert_settings": alert_settings, "notices_configured": _notices_configured(), "book": book, "entry_block": runtime.entries_blocked(), "daily_result": {key: runtime._last_daily_result().get(key) for key in ("date", "text")},
             "events": events, "counts": status["counts"], "live_supported": False}
 
 
@@ -118,6 +118,16 @@ def _review(runtime):
     try:
         now = _at(runtime.clock())
         return {"date": day_review.review(runtime.runtime_dir, now=now)["date"], "text": day_review.text(runtime.runtime_dir, now=now)}
+    except Exception:
+        return None
+
+
+def _fills(runtime):
+    """How today's filled orders compare with the prices around them, in words. Read-only; None when it cannot be built."""
+    from . import execution_quality
+    from .veighna_bridge import _at
+    try:
+        return {"text": execution_quality.text(runtime.runtime_dir, now=_at(runtime.clock()))}
     except Exception:
         return None
 

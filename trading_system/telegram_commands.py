@@ -59,7 +59,8 @@ GUIDE = ("📖 LevyTrade 使用指南（发给机器人的话，中英文都行�
          "价格 / prices：你设的价格提醒\n"
          "止损 / stops：哪些持仓今天没有止损在盯\n"
          "夜盘 / overnight：夜盘（纽约时间 20:00 到 04:00）最近读到的价格\n"
-         "复盘 / review：今天账本里发生了什么，哪些事需要看\n\n"
+         "复盘 / review：今天账本里发生了什么，哪些事需要看\n"
+         "成交质量 / tca：今天成交的订单相对到达价、之后走势和成交量加权均价怎么样\n\n"
          "【改提醒设置】\n"
          "阈值 NVDA 1.5 / set NVDA 1.5：把一个组的提醒阈值改成 1.5%\n"
          "提醒 开 / 提醒 关：打开或关闭提醒（读数照常记录）\n"
@@ -87,7 +88,8 @@ _VIEWS = {"positions": "positions", "position": "positions", "持仓": "position
           "tickets": "tickets", "票据": "tickets", "订单": "tickets", "ideas": "ideas", "想法": "ideas",
           "system": "system", "系统": "system", "prices": "prices", "price": "prices", "价格": "prices", "价格提醒": "prices",
           "stops": "stops", "stop": "stops", "止损": "stops",
-          "overnight": "overnight", "夜盘": "overnight", "review": "review", "复盘": "review"}
+          "overnight": "overnight", "夜盘": "overnight", "review": "review", "复盘": "review",
+          "tca": "fills", "fills": "fills", "成交质量": "fills", "滑点": "fills"}
 _PRICE = re.compile(r"(?:price|价格)\s+([A-Za-z][A-Za-z0-9.\-]{0,11})\s+(above|below|高于|低于|>=?|<=?)\s*([0-9]{1,6}(?:\.[0-9]{1,4})?)\Z", re.IGNORECASE)
 # Typed on a phone or dictated: with or without spaces, with a comma in the number, a currency word or a full stop at the end.
 _STOP = re.compile(r"(?:stop|止损)\s*([A-Za-z]{1,6}(?:[.\-][A-Za-z]{1,2})?)\s*(?:(loss|max\s*loss|最多亏损|最多亏|亏损|亏)\s*)?[$＄]?\s*"

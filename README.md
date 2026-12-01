@@ -167,6 +167,7 @@ While `ext-snapshot --every` is running it also listens to your bot between two 
 | `stops` or `止损` | shares this system holds that no stop of today is watching |
 | `overnight` or `夜盘` | the latest prices of the overnight session (20:00 to 04:00 New York) |
 | `review` or `复盘` | what the ledger recorded today and what needs a look |
+| `tca` or `成交质量` | today's filled orders against the price they were sent on, the prices after, and VWAP (paper fills: the simulator decides them) |
 | `loss limit 15000` or `亏损上限 15000` | change the daily loss limit (`off` / `关` for none); takes effect after the button under the answer or its four digits |
 | `gap 5` or `跳空 5` | after a gap, a fired sell stop still sells down to 5% under the stop, priced from the price then seen; further down nothing is sold and the phone rings (`off` / `关` for none) |
 | `stop MU 673` or `止损 MU 673` | record a sell stop at that price for the MU shares the system holds; the answer gives a four-digit code |
@@ -311,7 +312,7 @@ Three kinds of evidence are kept apart. Details and dates are in the [validation
 | | What |
 | --- | --- |
 | **Accepted on a real paper account** | Read-only reconciliation of the account. One 1-share limit buy accepted, read back and cancelled. Real 5-minute bars read for a past session. |
-| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1566 tests. |
+| **Offline tests only** (fake broker, fake quotes) | Fills and sells, order tickets, stops and trailing stops, limits from the limits file, the close-of-day job, restart and recovery. 1571 tests. |
 | **Not verified anywhere yet** | Behaviour during a live session: how a forming bar is labelled, whether quotes are fresh enough to act on, a full day in any mode. |
 
 Passing offline tests does not mean the real service behaves the same way. Treat every "offline only" item as unproven until you have accepted it on your own paper account.

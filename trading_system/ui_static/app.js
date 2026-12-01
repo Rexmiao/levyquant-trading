@@ -89,6 +89,7 @@ const ZH = {
   "report.provisional": "（尚未最终确定）",
   "review.title": "当日复盘", "review.note": "今天账本里记下了什么，哪些事需要看。只读。手机上发“复盘”、电脑上运行 review 命令，看到的是同一段话。",
   "review.none": "现在读不出复盘。",
+  "fills.title": "成交质量", "fills.note": "今天每一笔成交的订单，和发单时的价格、之后的价格、成交量加权均价比。只读，来自账本和报价记录。模拟账户的成交价由模拟器决定：没有排队、没有冲击成本，也不含费用。",
   "events.title": "最近的事件",
   "foot.1": "这个面板运行在你自己的电脑上，也只能从这台电脑访问。在启动它的终端里按 Ctrl+C 停止。",
   "foot.2": "用于学习和研究的软件，按现状提供。本页的任何内容都不构成投资建议。",
@@ -440,6 +441,7 @@ function render() {
       el("pre", { class: "report" }, state.report.text));
   }
   $("#review-body").textContent = state.review && state.review.text ? state.review.text : t("review.none");
+  $("#fills-body").textContent = state.fills && state.fills.text ? state.fills.text : t("review.none");
   $("#event-rows").replaceChildren(...state.events.slice(0, 25).map((event) =>
     el("tr", null, el("td", { class: "mono" }, clock(event.at)), el("td", { class: "mono" }, event.kind))));
 }

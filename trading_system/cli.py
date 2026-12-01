@@ -187,6 +187,10 @@ def parser():
     looking = commands.add_parser("review", help="Read-only: what the ledger recorded on one New York date and what needs a look")
     looking.add_argument("--date", dest="review_date", help="YYYY-MM-DD; default is today in New York")
     looking.add_argument("--json", dest="review_json", action="store_true", help="The facts as JSON instead of the text")
+    quality = commands.add_parser("tca", help="Read-only: how the filled stock orders of one New York date compare with the prices around "
+                                              "them (arrival price, markouts, VWAP), from the ledger and the recorded quotes")
+    quality.add_argument("--date", dest="tca_date", help="YYYY-MM-DD; default is today in New York")
+    quality.add_argument("--json", dest="tca_json", action="store_true", help="The measurements as JSON instead of the text")
     every = commands.add_parser("start-all", help="Open the start file of each everyday part that is not running yet: collector, watch "
                                                   "loop, quote recorder, panel. Changes no setting and records no order")
     every.add_argument("--status", dest="parts_status", action="store_true", help="Only say which parts are running; start nothing")
@@ -425,6 +429,18 @@ def main(argv=None):
                 print(json.dumps(day_review.review(args.runtime_dir, day=args.review_date), ensure_ascii=False, indent=2, allow_nan=False))
             else:
                 sys.stdout.buffer.write((day_review.text(args.runtime_dir, day=args.review_date) + "\n").encode("utf-8"))
+                sys.stdout.flush()
+        except Exception as error:
+            print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}))
+            return 1
+        return 0
+    if args.command == "tca":
+        from trading_system import execution_quality
+        try:
+            if args.tca_json:
+                print(json.dumps(execution_quality.analyse(args.runtime_dir, day=args.tca_date), ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                sys.stdout.buffer.write((execution_quality.text(args.runtime_dir, day=args.tca_date) + "\n").encode("utf-8"))
                 sys.stdout.flush()
         except Exception as error:
             print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error)[:200], "orders_submitted": False}))
