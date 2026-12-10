@@ -155,6 +155,10 @@ footer p { margin: 4px 0; }
 .mirror-actions { margin: 10px 0 0; }
 .screen .said { white-space: pre-line; }
 
+/* ---- the one-click panel: a recording of its own window (GIF; a still for reduced motion) ---- */
+.oc-figure { margin: 14px 0 22px; }
+.oc-figure img { display: block; width: 100%; height: auto; border-radius: 8px; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35); background: #141619; }
+.oc-figure figcaption { margin-top: 10px; color: var(--text-light); font-size: 0.92rem; line-height: 1.55; max-width: 72ch; }
 /* Language: a two-ended switch, EN | 中. The chosen end is filled. */
 button.langswitch { display: inline-flex; padding: 2px; gap: 0; border-radius: 999px; border: 1px solid var(--control); background: transparent; cursor: pointer; }
 button.langswitch span { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; line-height: 1.3; color: var(--text-light); transition: background 0.15s, color 0.15s; }

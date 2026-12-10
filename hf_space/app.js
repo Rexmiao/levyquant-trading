@@ -87,7 +87,21 @@ const ZH = {
   "new.6.t": "当日复盘", "new.6.b": "一条命令、手机上的一个词、或面板上的一栏，说出账本当天记下了什么、哪些事需要看：被撤回的止损、当日亏损到线、中断的策略采集。",
   "new.7.t": "每隔几秒记录一次报价", "new.7.b": "一个独立的程序大约每五秒把所关注代码的报价写进本机文件，留着以后研究。它不是逐笔数据，只留在你的电脑上，也没有任何通向订单的路径。",
   "new.8.t": "一个启动文件，一个盯盘循环", "new.8.b": "双击一次，哪个部分没在运行就启动哪个：采集、盯盘、报价记录、面板。同一个文件夹的第二个盯盘循环会被拒绝，正在运行的那个不受影响。",
-  "ver.eyebrow": "证据分开记录", "ver.title": "哪些验证过，哪些没有",
+  "nav.panel": "一键面板",
+  "oc.eyebrow": "一键面板 · 在你自己电脑上的单独程序",
+  "oc.title": "突破就买，买到后按你定的规则卖。",
+  "oc.lead": "一个小窗口，一次盯一只股票。框①定什么时候买：马上买，或者成交价一涨过你设的价位就买。框②定拿到股票以后怎么出：一条止损，加一个按盈亏比算出的止盈。最下面一个按钮把整套计划挂上去。",
+  "oc.note.label": "它是什么。",
+  "oc.note": "一个单独的程序，不属于这个仓库，代码不公开。它按作者拿到的一个早先的交易工具的规则来写，可以连模拟账户，也可以连真实账户。它有每笔买入的上限，当天亏到设定的数就不再买。",
+  "oc.alt": "一键面板的窗口：2026年12月9日 MU 突破后在 731.38 买入，3分钟破低止损盯着，1:1 止盈在 739.58 卖出。",
+  "oc.caption": "这是面板自己的窗口和规则，录制时把 MU 在 2026年12月9日的真实 1 分钟行情回放进去。10:42 价格涨过 731.01，以 731.38 买入 6 股；之后由 3 分钟破低止损和 1:1 止盈（739.39）一起盯着，11:06 止盈先到，以 739.58 卖出。回放里订单按当时的价格成交，不经过券商；账户那一栏换成了日期，不显示账户。",
+  "oc.r1.t": "固定止损，或只往上挪的止损",
+  "oc.r1.b": "“跌破价格”是你自己填的止损，永远不动。“3分破低”“5分破低”把止损放在这类 K 线最近一个确认的波段低点减半个 ATR(14)，每走出一个更高的低点就往上挪，只升不降。拿到股票以后，也还可以把止损改成一个固定价。",
+  "oc.r2.t": "止盈在买入成交时定下",
+  "oc.r2.b": "止盈价 = 买入价 + 盈亏比 ×（买入价 − 当时的止损位）。成交价和止损位一有就算一次，之后止损往上挪，止盈也不跟着变。",
+  "oc.r3.t": "只卖一次，哪个先到算哪个",
+  "oc.r3.b": "止损和止盈盯的是同一批股票，先到的那个一次全卖，只卖一次。它只卖自己买的股数；已经有规则在运行时，突破买入不能再叠加。",
+  "ver.eyebrow": "证据分开记录","ver.title": "哪些验证过，哪些没有",
   "ver.real.t": "在真实模拟账户上验收过", "ver.real.b": "账户的只读对账。一张 1 股限价买单被受理、读回并撤销。2026-11-30 盯盘循环运行了一个完整的常规时段：一张买入票据在选定的时间发出并全部成交，报价时效规则在真实报价下通过，当日亏损停止、收盘前任务、当日复盘、报价记录程序都运行过，并从行情方读到了夜盘价格。",
   "ver.off.t": "只做过离线测试", "ver.off.b": "卖出、止损或目标价触发、买入连同退出、跟踪止损、保证金开关、夜盘提醒到价、期权订单、重启与恢复。用的是假券商和假报价。",
   "ver.none.t": "哪里都还没有验证", "ver.none.b": "真实账户上的卖出、带着持仓重启、交易时段内的全自动方式，以及连续多个交易日。",
@@ -236,6 +250,15 @@ function applyLanguage() {
   $("#language").setAttribute("aria-checked", language === "zh" ? "true" : "false");
   $("#language").setAttribute("aria-label", language === "zh" ? "语言：中文。切换到英文" : "Language: English. Switch to Chinese");      // the label is in the other language
   setEngineStatus($("#engine-status").dataset.state);
+  for (const node of document.querySelectorAll("[data-i18n-alt]")) {
+    const key = node.dataset.i18nAlt;
+    if (!(key in english)) english[key] = node.getAttribute("alt");
+    node.setAttribute("alt", t(key));
+  }
+  // The one-click panel recording: one GIF (and one still, for reduced motion) per language.
+  const media = "media/oneclick-" + (language === "zh" ? "zh" : "en");
+  if ($("#oc-gif") && !$("#oc-gif").src.endsWith(media + ".gif")) $("#oc-gif").src = media + ".gif";
+  if ($("#oc-still")) $("#oc-still").srcset = media + ".png";
   refresh(false);          // new language: redraw, do not replay
 }
 function setEngineStatus(state) {

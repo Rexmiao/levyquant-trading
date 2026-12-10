@@ -20,6 +20,7 @@
     <a href="#demo" data-i18n="nav.demo">Demo</a>
     <a href="#how" data-i18n="nav.how">How it works</a>
     <a href="#new" data-i18n="nav.new">What it does now</a>
+    <a href="#panel" data-i18n="nav.panel">One-click panel</a>
     <a href="#verified" data-i18n="nav.verified">What is verified</a>
     <a href="#run" data-i18n="nav.run">Run it yourself</a>
   </nav>
@@ -167,6 +168,28 @@
     <article><h3 data-i18n="new.6.t">The review of the day</h3><p data-i18n="new.6.b">One command, one word on the phone or one section of the panel says what the ledger recorded that day and what needs a look: a stop that was withdrawn, a daily loss limit reached, captures that stopped.</p></article>
     <article><h3 data-i18n="new.7.t">Quotes recorded every few seconds</h3><p data-i18n="new.7.b">A separate program writes the quotes of the watched symbols to a local file about every five seconds, for study later. It is not tick data, it stays on your computer, and it has no path to an order.</p></article>
     <article><h3 data-i18n="new.8.t">One start file, one watch loop</h3><p data-i18n="new.8.b">One double-click starts whichever part is not running: collector, watch loop, quote recorder, panel. A second watch loop for the same folder is refused, and the one that runs is not disturbed.</p></article>
+  </div>
+</section>
+
+<section id="panel" aria-labelledby="panel-title">
+  <p class="eyebrow" data-i18n="oc.eyebrow">ONE-CLICK PANEL · A SEPARATE PROGRAM ON YOUR OWN COMPUTER</p>
+  <h2 id="panel-title" data-i18n="oc.title">Buy on a breakout, then let your exit rules sell.</h2>
+  <p class="lead" data-i18n="oc.lead">A small window that watches one stock at a time. Box ① says when to buy: now, or as soon as the trade price goes above a level you set. Box ② says how to get out once you hold the shares: a stop, and a target set by a reward-to-risk ratio. One button at the bottom places the whole plan.</p>
+  <p class="status" role="note"><strong data-i18n="oc.note.label">What it is.</strong> <span data-i18n="oc.note">A separate program, not part of this repository; its code is not published. It follows the rules of an earlier trading tool shared with the author, and it can run against a paper account or a real one. It has a cap per buy and stops buying after a set loss in the day.</span></p>
+
+  <figure class="oc-figure">
+    <picture>
+      <source id="oc-still" media="(prefers-reduced-motion: reduce)" srcset="media/oneclick-en.png">
+      <img id="oc-gif" src="media/oneclick-en.gif" width="960" height="660" loading="lazy" decoding="async"
+           alt="The one-click panel's window: a breakout buy of MU at 731.38 on 9 December 2026, its 3-minute stop, and the 1:1 target selling at 739.58." data-i18n-alt="oc.alt">
+    </picture>
+    <figcaption data-i18n="oc.caption">The panel's own window and rules, recorded while MU's real 1-minute prices of 9 December 2026 were replayed into it. At 10:42 the price went above 731.01 and it bought 6 shares at 731.38; the 3-minute stop and a 1:1 target (739.39) then watched them, and at 11:06 the target sold them at 739.58. In the replay, orders fill at the price of that moment and nothing goes to a broker; the account line shows the date instead of an account.</figcaption>
+  </figure>
+
+  <div class="cards">
+    <article><h3 data-i18n="oc.r1.t">A fixed stop or one that moves up</h3><p data-i18n="oc.r1.b">"Price" is a stop you type: it never moves. "3-min low" and "5-min low" put the stop at the latest confirmed swing low of those bars minus half an ATR(14), and move it only up, each time a higher low forms. Once you hold shares, the stop can still be changed to a price.</p></article>
+    <article><h3 data-i18n="oc.r2.t">The target is fixed when the buy fills</h3><p data-i18n="oc.r2.b">Target = entry + ratio × (entry − stop at that moment). It is worked out once, as soon as the fill price and the stop are known, and it does not follow a stop that moves up later.</p></article>
+    <article><h3 data-i18n="oc.r3.t">One sell, whichever comes first</h3><p data-i18n="oc.r3.b">The stop and the target watch the same shares. The first one reached sells them all, once. It sells only shares it bought itself, and a breakout plan is refused while another rule is running.</p></article>
   </div>
 </section>
 
